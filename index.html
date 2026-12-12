@@ -10,11 +10,11 @@
     <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
     <style>
         @keyframes pulseHighlight {
-            0%, 100% { background-color: rgba(254, 202, 202, 0.9); }
-            50% { background-color: rgba(254, 240, 138, 0.95); }
+            0%, 100% { background-color: rgba(254, 202, 202, 0.95); }
+            50% { background-color: rgba(254, 240, 138, 0.98); }
         }
         .highlight-error-row {
-            animation: pulseHighlight 1.2s ease-in-out 3;
+            animation: pulseHighlight 1.1s ease-in-out 3;
         }
     </style>
 </head>
@@ -62,7 +62,7 @@
 
     <main class="max-w-lg mx-auto p-3.5 space-y-4">
 
-        <!-- BAGIAN 1: AREA SCANNER & ANTREAN BATCH -->
+        <!-- BAGIAN 1: AREA SCANNER & ANTREAN BATCH OTOMATIS -->
         <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
             <!-- Pilihan Ekspedisi Aktif & Toggle Kamera -->
             <div class="flex gap-2">
@@ -88,22 +88,22 @@
                 <div id="qrReader" class="w-full"></div>
             </div>
 
-            <!-- Input Barcode / Resi & SKU -->
+            <!-- Input Barcode / Resi & SKU (Auto-Masuk Antrean) -->
             <div class="space-y-2">
                 <div class="flex gap-2">
-                    <input type="text" id="scanAwbInput" placeholder="Scan / Ketik No. Resi..." autocomplete="off"
-                        class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold uppercase focus:outline-none focus:border-teal-500">
-                    <input type="text" id="scanSkuInput" placeholder="SKU (Misal: HS1)" autocomplete="off"
+                    <input type="text" id="scanAwbInput" placeholder="Scan Barcode Resi (Auto-Antrean)..." autocomplete="off"
+                        class="flex-1 bg-slate-50 border-2 border-teal-500/60 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold uppercase focus:outline-none focus:border-teal-600">
+                    <input type="text" id="scanSkuInput" placeholder="SKU (Opsional)" autocomplete="off"
                         class="w-32 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-mono font-bold uppercase focus:outline-none focus:border-teal-500">
                 </div>
-                <button type="button" onclick="addCurrentScanToQueue()"
-                    class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 rounded-xl text-xs transition">
-                    + Tambah ke Antrean (<span id="queueCountBadge">0</span>)
-                </button>
+                <div class="flex justify-between items-center text-[11px] text-slate-500 px-1">
+                    <span>⚡ Scan resi langsung masuk antrean otomatis.</span>
+                    <span class="font-bold text-teal-700">Antrean: <span id="queueCountBadge">0</span> Resi</span>
+                </div>
             </div>
 
             <!-- Daftar Antrean Sementara Sebelum Dikirim -->
-            <div id="queueListBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-2.5 max-h-44 overflow-y-auto space-y-1.5"></div>
+            <div id="queueListBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-2.5 max-h-48 overflow-y-auto space-y-1.5"></div>
 
             <!-- Tombol Utama: Simpan & Validasi Semua + Reset Batch -->
             <div class="space-y-2 pt-1">
@@ -137,9 +137,9 @@
                 </select>
             </div>
 
-            <!-- Tombol Bulat Refresh & Download Excel (Sesuai Gambar) -->
+            <!-- Tombol Bulat Refresh & Download Excel -->
             <div class="flex flex-col items-center gap-2 py-1">
-                <button type="button" onclick="loadUserData()" title="Refresh Data"
+                <button type="button" onclick="loadUserData(true)" title="Refresh & Sinkronkan Data"
                     class="w-10 h-10 rounded-full bg-blue-500 hover:bg-blue-600 text-white shadow flex items-center justify-center active:rotate-180 transition duration-300">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -169,9 +169,9 @@
                     <span id="statBenarCount" class="text-base font-black text-emerald-900">0</span>
                 </button>
 
-                <!-- Kotak 3: SALAH (Klik -> Auto-Scroll ke Baris Salah + Info Urutan Tumpukan) -->
+                <!-- Kotak 3: SALAH (Klik -> Auto-Scroll ke Baris Salah) -->
                 <button type="button" onclick="handleSalahCardClick()" id="cardStatSalah"
-                    class="bg-rose-50/95 hover:bg-rose-100 border border-rose-200 rounded-xl py-3.5 px-3 flex items-center justify-center gap-2 transition relative">
+                    class="bg-rose-50/95 hover:bg-rose-100 border border-rose-200 rounded-xl py-3.5 px-3 flex items-center justify-center gap-2 transition">
                     <span class="text-xs font-extrabold text-rose-800 tracking-wide">SALAH</span>
                     <span id="statSalahCount" class="text-base font-black text-rose-700">0</span>
                 </button>
@@ -224,24 +224,98 @@
 
     <script src="config.js"></script>
     <script>
+        // =====================================================================
+        // HELPER MANDIRI (ANTI-ERROR UNDEFINED)
+        // =====================================================================
+        function safeGetTodayStr() {
+            if (typeof getTodayStr === 'function') return getTodayStr();
+            const now = new Date();
+            const y = now.getFullYear();
+            const m = String(now.getMonth() + 1).padStart(2, '0');
+            const d = String(now.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function safeParseScannedSkuString(rawStr) {
+            if (typeof parseScannedSkuString === 'function') {
+                return parseScannedSkuString(rawStr);
+            }
+            const clean = String(rawStr || '').trim().toUpperCase();
+            if (!clean) return [];
+
+            // Pisahkan jika ada beberapa SKU dipisah koma, plus, titik koma, atau garis miring
+            const parts = clean.split(/[,+;/]+/).map(s => s.trim()).filter(Boolean);
+            const itemMap = {};
+
+            parts.forEach(part => {
+                // Format: "HS1 2", "HS1x2", "HS1*2", "HS1:2"
+                let match = part.match(/^([A-Z0-9_-]+?)\s*(?:[X*:]|\s+)\s*(\d+)$/i);
+                let sku = part;
+                let qty = 1;
+
+                if (match) {
+                    sku = match[1].toUpperCase();
+                    qty = parseInt(match[2], 10) || 1;
+                } else {
+                    // Format: "2xHS1" atau "2*HS1"
+                    const revMatch = part.match(/^(\d+)\s*[X*]\s*([A-Z0-9_-]+)$/i);
+                    if (revMatch) {
+                        qty = parseInt(revMatch[1], 10) || 1;
+                        sku = revMatch[2].toUpperCase();
+                    }
+                }
+
+                itemMap[sku] = (itemMap[sku] || 0) + qty;
+            });
+
+            return Object.keys(itemMap).map(sku => ({ sku, qty: itemMap[sku] }));
+        }
+
+        function safeBuildConvertedSkuLabel(itemsArr) {
+            if (typeof buildConvertedSkuLabel === 'function') {
+                return buildConvertedSkuLabel(itemsArr);
+            }
+            if (!itemsArr || itemsArr.length === 0) return '-';
+            return itemsArr
+                .map(it => (it.qty > 1 ? `${it.sku} (${it.qty})` : it.sku))
+                .join(' + ');
+        }
+
+        function safeBuildCanonicalKey(itemsArr) {
+            if (typeof buildCanonicalKey === 'function') {
+                return buildCanonicalKey(itemsArr);
+            }
+            if (!itemsArr || itemsArr.length === 0) return '';
+            const merged = {};
+            itemsArr.forEach(it => {
+                const s = String(it.sku || '').trim().toUpperCase();
+                const q = parseInt(it.qty, 10) || 1;
+                if (s) merged[s] = (merged[s] || 0) + q;
+            });
+            return Object.keys(merged)
+                .sort()
+                .map(k => `${k}:${merged[k]}`)
+                .join('|');
+        }
+
+        // =====================================================================
+        // STATE APLIKASI USER
+        // =====================================================================
         let currentUser = null;
         let currentUsername = 'user';
-        let todayDate = getTodayStr();
+        let todayDate = safeGetTodayStr();
 
         let ordersMapByAwb = {};
         let allTodayScans = [];
-        let scanQueue = []; // Antrean sebelum dikirim: [{ awb, sku, ekspedisi }]
-        let activeStatusFilter = 'ALL'; // ALL, BENAR, SALAH, KIRIM_DULUAN
+        let scanQueue = [];
+        let activeStatusFilter = 'ALL';
         let html5QrScanner = null;
         let isCameraRunning = false;
+        let autoScanTimer = null;
+        let isSyncingBacklog = false;
 
-        // State memori sementara (Hilang otomatis saat halaman di-refresh!)
+        // State memori sementara sesi terakhir (hilang otomatis saat halaman di-refresh)
         let lastSubmittedSession = null;
-        // Struktur lastSubmittedSession:
-        // {
-        //   total: 10,
-        //   items: [ { awb, sku, ekspedisi, orderFromFirst: 1, orderFromLast: 10, status, correctSku } ]
-        // }
 
         async function initUserApp() {
             document.getElementById('headerDateBadge').textContent = todayDate;
@@ -275,7 +349,7 @@
             if (myOption) myOption.textContent = `My Scan (${currentUsername})`;
 
             document.getElementById('loginBox').classList.add('hidden');
-            await loadUserData();
+            await loadUserData(true);
             setupUserRealtime();
             document.getElementById('scanAwbInput').focus();
         }
@@ -286,81 +360,95 @@
         }
 
         // =====================================================================
-        // SCANNER & ANTREAN BATCH
+        // AUTO-MASUK ANTREAN SAAT SCAN BARCODE RESI BERHASIL
         // =====================================================================
-        document.getElementById('scanAwbInput').addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
+        const awbInputEl = document.getElementById('scanAwbInput');
+        const skuInputEl = document.getElementById('scanSkuInput');
+
+        // 1. Jika scanner mengirim tombol Enter / Tab
+        awbInputEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === 'Tab') {
                 e.preventDefault();
-                const awb = e.target.value.trim().toUpperCase();
-                if (!awb) return;
-                // Jika order sudah ada di database dan SKU kosong, bisa langsung isi otomatis atau pindah ke input SKU
-                if (ordersMapByAwb[awb] && !document.getElementById('scanSkuInput').value.trim()) {
-                    document.getElementById('scanSkuInput').focus();
-                } else {
-                    addCurrentScanToQueue();
-                }
+                clearTimeout(autoScanTimer);
+                handleAutoEnqueueFromInput();
             }
         });
 
-        document.getElementById('scanSkuInput').addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                addCurrentScanToQueue();
+        // 2. Jika scanner USB/Bluetooth mengetik cepat tanpa mengirim tombol Enter
+        awbInputEl.addEventListener('input', () => {
+            clearTimeout(autoScanTimer);
+            const val = awbInputEl.value.trim();
+            if (val.length >= 8) {
+                autoScanTimer = setTimeout(() => {
+                    handleAutoEnqueueFromInput();
+                }, 220);
             }
         });
 
-        function addCurrentScanToQueue() {
-            const awbInput = document.getElementById('scanAwbInput');
-            const skuInput = document.getElementById('scanSkuInput');
-            const awb = awbInput.value.trim().toUpperCase();
-            let sku = skuInput.value.trim().toUpperCase();
-
-            if (!awb) {
-                awbInput.focus();
-                return;
+        skuInputEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAutoEnqueueFromInput();
             }
+        });
 
-            // Jika user tidak mengetik SKU dan resi ada di target inputan, ambil dari target atau wajib isi
-            if (!sku) {
-                if (ordersMapByAwb[awb]) {
-                    sku = ordersMapByAwb[awb].converted_sku;
+        function handleAutoEnqueueFromInput() {
+            const awb = awbInputEl.value.trim().toUpperCase();
+            if (!awb) return;
+
+            let typedSku = skuInputEl.value.trim().toUpperCase();
+            const targetOrder = ordersMapByAwb[awb];
+
+            // Jika kolom SKU kosong, otomatis ambil dari target order (jika ada) atau isi 'AUTO'
+            if (!typedSku) {
+                if (targetOrder && targetOrder.converted_sku) {
+                    typedSku = targetOrder.converted_sku;
                 } else {
-                    alert('Resi belum ada di inputan hari ini. Harap isi kode SKU fisik (misal: HS1)!');
-                    skuInput.focus();
-                    return;
+                    // Jika belum ada di inputan, tetap masukkan ke antrean atau gunakan SKU terakhir jika ada
+                    const lastQueueSku = scanQueue.length > 0 ? scanQueue[scanQueue.length - 1].sku : 'CEK_SKU';
+                    typedSku = lastQueueSku;
                 }
             }
 
-            // Cek duplikat di antrean saat ini
-            const existingIdx = scanQueue.findIndex(item => item.awb === awb);
             const selectedEksp = document.getElementById('activeCourierSelect').value;
             const resolvedEksp = selectedEksp !== 'AUTO'
                 ? selectedEksp
-                : (ordersMapByAwb[awb] ? ordersMapByAwb[awb].ekspedisi : 'UMUM');
+                : (targetOrder ? targetOrder.ekspedisi : 'UMUM');
 
+            // Masukkan ke antrean (jika resi sama sudah ada di antrean, perbarui)
+            const existingIdx = scanQueue.findIndex(item => item.awb === awb);
             if (existingIdx >= 0) {
-                scanQueue[existingIdx] = { awb, sku, ekspedisi: resolvedEksp };
+                scanQueue[existingIdx] = { awb, sku: typedSku, ekspedisi: resolvedEksp };
             } else {
-                // Urutan scan kronologis: index 0 = pertama di-scan, index terakhir = terakhir di-scan
-                scanQueue.push({ awb, sku, ekspedisi: resolvedEksp });
+                scanQueue.push({ awb, sku: typedSku, ekspedisi: resolvedEksp });
             }
 
-            awbInput.value = '';
-            skuInput.value = '';
-            awbInput.focus();
+            // Kosongkan input resi & langsung fokus kembali siap untuk scan berikutnya!
+            awbInputEl.value = '';
+            // Jangan hapus skuInputEl jika user sengaja mengunci SKU untuk batch berulang, cukup fokus ke resi
+            awbInputEl.focus();
             renderQueueList();
+        }
+
+        function updateQueueItemSku(idx, newSku) {
+            const clean = String(newSku || '').trim().toUpperCase();
+            if (clean && scanQueue[idx]) {
+                scanQueue[idx].sku = clean;
+            }
         }
 
         function removeQueueItem(idx) {
             scanQueue.splice(idx, 1);
             renderQueueList();
+            awbInputEl.focus();
         }
 
         function resetScanQueue() {
             if (scanQueue.length > 0 && !confirm('Kosongkan semua resi di antrean saat ini?')) return;
             scanQueue = [];
+            skuInputEl.value = '';
             renderQueueList();
-            document.getElementById('scanAwbInput').focus();
+            awbInputEl.focus();
         }
 
         function renderQueueList() {
@@ -373,15 +461,16 @@
             }
 
             box.classList.remove('hidden');
-            // Tampilkan terbaru di atas agar mudah dicek user
+            // Tampilkan yang paling baru di-scan di bagian paling atas antrean
             box.innerHTML = scanQueue.map((item, idx) => ({ item, idx })).reverse().map(({ item, idx }) => `
-                <div class="flex items-center justify-between bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs">
-                    <div class="font-mono">
+                <div class="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs">
+                    <div class="font-mono flex-1 min-w-0">
                         <span class="text-slate-400 mr-1">#${idx + 1}</span>
                         <b class="text-slate-800">${item.awb}</b>
-                        <span class="text-teal-700 font-bold ml-1.5">${item.sku}</span>
                         <span class="text-[10px] text-slate-400 ml-1">(${item.eksp})</span>
                     </div>
+                    <input type="text" value="${item.sku}" onchange="updateQueueItemSku(${idx}, this.value)"
+                        class="w-24 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 text-xs font-mono font-bold text-teal-700 uppercase text-center">
                     <button type="button" onclick="removeQueueItem(${idx})" class="text-rose-500 font-bold px-1.5">✕</button>
                 </div>
             `).join('');
@@ -401,11 +490,12 @@
             isCameraRunning = true;
             await html5QrScanner.start(
                 { facingMode: 'environment' },
-                { fps: 10, qrbox: { width: 250, height: 120 } },
+                { fps: 12, qrbox: { width: 250, height: 120 } },
                 (decodedText) => {
                     const cleanCode = decodedText.trim().toUpperCase();
-                    document.getElementById('scanAwbInput').value = cleanCode;
-                    addCurrentScanToQueue();
+                    if (!cleanCode) return;
+                    awbInputEl.value = cleanCode;
+                    handleAutoEnqueueFromInput();
                 }
             );
         }
@@ -414,9 +504,8 @@
         // SIMPAN & VALIDASI SEMUA + GENERATE SESI DINAMIS
         // =====================================================================
         async function submitAndValidateBatch() {
-            // Jika masih ada teks di input resi yang belum ditekan Enter, masukkan dulu ke antrean
-            if (document.getElementById('scanAwbInput').value.trim()) {
-                addCurrentScanToQueue();
+            if (awbInputEl.value.trim()) {
+                handleAutoEnqueueFromInput();
             }
 
             if (scanQueue.length === 0) {
@@ -428,30 +517,40 @@
             btn.textContent = 'Menyimpan & Memvalidasi...';
 
             try {
-                // Refresh target orders terbaru agar validasi akurat
-                const { data: latestOrders } = await db.from('orders').select('*').eq('session_date', todayDate);
+                // Ambil data target orders terbaru dari Supabase sebelum validasi
+                const { data: latestOrders, error: ordErr } = await db.from('orders').select('*').eq('session_date', todayDate);
+                if (ordErr) throw ordErr;
+
                 ordersMapByAwb = {};
-                (latestOrders || []).forEach(o => { ordersMapByAwb[o.awb] = o; });
+                (latestOrders || []).forEach(o => {
+                    const cleanAwb = String(o.awb || '').trim().toUpperCase();
+                    ordersMapByAwb[cleanAwb] = o;
+                });
 
                 const totalInSession = scanQueue.length;
                 const sessionTrackedItems = [];
 
                 for (let i = 0; i < totalInSession; i++) {
                     const q = scanQueue[i];
-                    const parsedItems = parseScannedSkuString(q.sku);
-                    const formattedSku = buildConvertedSkuLabel(parsedItems);
-                    const canonicalKey = buildCanonicalKey(parsedItems);
+                    const parsedItems = safeParseScannedSkuString(q.sku);
+                    const formattedSku = safeBuildConvertedSkuLabel(parsedItems);
+                    const canonicalKey = safeBuildCanonicalKey(parsedItems);
 
                     const targetOrder = ordersMapByAwb[q.awb];
                     let validationStatus = 'KIRIM_DULUAN';
                     let cvPt = null;
+                    let finalEkspedisi = q.ekspedisi;
 
                     if (targetOrder) {
                         cvPt = targetOrder.cv_pt;
-                        validationStatus = (targetOrder.canonical_key === canonicalKey) ? 'BENAR' : 'SALAH';
+                        if (finalEkspedisi === 'UMUM' && targetOrder.ekspedisi) {
+                            finalEkspedisi = targetOrder.ekspedisi;
+                        }
+                        const targetCanonical = targetOrder.canonical_key || safeBuildCanonicalKey(targetOrder.raw_items || []);
+                        validationStatus = (targetCanonical === canonicalKey) ? 'BENAR' : 'SALAH';
                     }
 
-                    // Simpan ke tabel scans (Upsert berdasarkan awb & scan_date)
+                    // Cek apakah resi sudah pernah di-scan hari ini (Upsert)
                     const { data: existingScan } = await db.from('scans')
                         .select('id')
                         .eq('awb', q.awb)
@@ -461,7 +560,7 @@
                     const payload = {
                         scan_date: todayDate,
                         awb: q.awb,
-                        ekspedisi: q.ekspedisi,
+                        ekspedisi: finalEkspedisi,
                         cv_pt: cvPt,
                         scanned_sku: formattedSku,
                         parsed_items: parsedItems,
@@ -472,12 +571,14 @@
                     };
 
                     if (existingScan) {
-                        await db.from('scans').update(payload).eq('id', existingScan.id);
+                        const { error: upErr } = await db.from('scans').update(payload).eq('id', existingScan.id);
+                        if (upErr) throw upErr;
                     } else {
-                        await db.from('scans').insert(payload);
+                        const { error: inErr } = await db.from('scans').insert(payload);
+                        if (inErr) throw inErr;
                     }
 
-                    // Update status fulfillment di tabel orders jika ada targetnya
+                    // Sinkronkan status ke tabel orders agar Admin langsung melihat status TERPENUHI / CEK_ULANG
                     if (targetOrder) {
                         const newFulfillment = validationStatus === 'BENAR' ? 'TERPENUHI' : 'CEK_ULANG';
                         await db.from('orders').update({
@@ -486,22 +587,22 @@
                         }).eq('id', targetOrder.id);
                     }
 
-                    // Hitung posisi urutan fisik dari awal & dari akhir dalam sesi ini
-                    const orderFromFirst = i + 1;                  // Urutan ke-X dari pertama kali di-scan
-                    const orderFromLast = totalInSession - i;        // Urutan ke-Y dari terakhir di-scan
+                    // Catat urutan fisik dari awal & dari akhir dalam sesi ini
+                    const orderFromFirst = i + 1;
+                    const orderFromLast = totalInSession - i;
 
                     sessionTrackedItems.push({
                         awb: q.awb,
                         scannedSku: formattedSku,
                         expectedSku: targetOrder ? targetOrder.converted_sku : null,
-                        ekspedisi: q.ekspedisi,
+                        ekspedisi: finalEkspedisi,
                         orderFromFirst,
                         orderFromLast,
                         status: validationStatus
                     });
                 }
 
-                // Simpan sesi ke variabel memori (hilang otomatis jika halaman di-refresh!)
+                // Simpan sesi ke variabel memori sementara (hilang saat halaman di-refresh)
                 lastSubmittedSession = {
                     total: totalInSession,
                     items: sessionTrackedItems
@@ -510,14 +611,63 @@
                 scanQueue = [];
                 renderQueueList();
                 activeStatusFilter = 'ALL';
-                await loadUserData();
+                await loadUserData(false);
                 renderLatestSessionCard();
+                awbInputEl.focus();
 
             } catch (err) {
                 alert('Terjadi kesalahan saat menyimpan: ' + err.message);
             } finally {
                 btn.disabled = false;
                 btn.innerHTML = '<span>💾</span><span>Simpan & Validasi Semua</span>';
+            }
+        }
+
+        // =====================================================================
+        // SINKRONISASI OTOMATIS DATA "BLM INPUT" KETIKA ADMIN BARU INPUT DATA
+        // =====================================================================
+        async function reconcileUnmatchedScansWithOrders() {
+            if (isSyncingBacklog) return;
+            isSyncingBacklog = true;
+            let hasDatabaseUpdated = false;
+
+            try {
+                for (const s of allTodayScans) {
+                    const cleanAwb = String(s.awb || '').trim().toUpperCase();
+                    const targetOrder = ordersMapByAwb[cleanAwb];
+                    if (!targetOrder) continue;
+
+                    const scanCanonical = s.canonical_key || safeBuildCanonicalKey(s.parsed_items || safeParseScannedSkuString(s.scanned_sku));
+                    const targetCanonical = targetOrder.canonical_key || safeBuildCanonicalKey(targetOrder.raw_items || []);
+                    const expectedStatus = (scanCanonical === targetCanonical) ? 'BENAR' : 'SALAH';
+                    const expectedFulfillment = expectedStatus === 'BENAR' ? 'TERPENUHI' : 'CEK_ULANG';
+
+                    // Jika di user masih KIRIM_DULUAN (Blm Input) atau berbeda dengan data terbaru Admin, update otomatis!
+                    if (s.validation_status !== expectedStatus || s.cv_pt !== targetOrder.cv_pt) {
+                        await db.from('scans').update({
+                            validation_status: expectedStatus,
+                            cv_pt: targetOrder.cv_pt,
+                            ekspedisi: (s.ekspedisi === 'UMUM' && targetOrder.ekspedisi) ? targetOrder.ekspedisi : s.ekspedisi
+                        }).eq('id', s.id);
+
+                        s.validation_status = expectedStatus;
+                        s.cv_pt = targetOrder.cv_pt;
+                        hasDatabaseUpdated = true;
+                    }
+
+                    if (targetOrder.fulfillment_status !== expectedFulfillment) {
+                        await db.from('orders').update({
+                            fulfillment_status: expectedFulfillment,
+                            actual_scan_date: s.scan_date
+                        }).eq('id', targetOrder.id);
+                    }
+                }
+            } finally {
+                isSyncingBacklog = false;
+            }
+
+            if (hasDatabaseUpdated) {
+                renderScanHistory();
             }
         }
 
@@ -544,7 +694,7 @@
             if (wrongItems.length === 0) {
                 box.className = 'rounded-xl border-2 border-sky-300 bg-sky-50/90 p-3 space-y-2 transition-all';
                 badge.className = 'text-xs font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800';
-                badge.textContent = `✓ ${total} Benar`;
+                badge.textContent = `✓ ${total} Paket Terkirim`;
                 posBox.classList.add('hidden');
             } else {
                 box.className = 'rounded-xl border-2 border-rose-400 bg-rose-50/90 p-3 space-y-2 transition-all';
@@ -555,11 +705,11 @@
                 posBox.classList.remove('hidden');
                 detailList.innerHTML = wrongItems.map(w => {
                     const closerHint = w.orderFromLast <= w.orderFromFirst
-                        ? `Lebih dekat dari <b>TERAKHIR di-scan (urutan ke-${w.orderFromLast})</b>`
-                        : `Lebih dekat dari <b>PERTAMA di-scan (urutan ke-${w.orderFromFirst})</b>`;
+                        ? `Lebih dekat diambil dari <b>TERAKHIR di-scan (urutan ke-${w.orderFromLast} dari atas)</b>`
+                        : `Lebih dekat diambil dari <b>PERTAMA di-scan (urutan ke-${w.orderFromFirst} dari bawah)</b>`;
 
                     return `
-                        <div onclick="scrollToSpecificAwb('${w.awb}')" class="bg-white/90 border border-rose-200 rounded-lg p-2 cursor-pointer hover:bg-rose-50">
+                        <div onclick="scrollToSpecificAwb('${w.awb}')" class="bg-white/95 border border-rose-200 rounded-lg p-2 cursor-pointer hover:bg-rose-50">
                             <div class="font-mono font-bold text-slate-900">
                                 Resi: ${w.awb} <span class="text-rose-600">(Scan: ${w.scannedSku} ≠ Target: ${w.expectedSku})</span>
                             </div>
@@ -574,7 +724,7 @@
         }
 
         // =====================================================================
-        // KLIK KOTAK SALAH -> FILTER / SCROLL OTOMATIS KE BAGIAN YANG SALAH
+        // KLIK KOTAK SALAH -> AUTO-SCROLL KE BAGIAN YANG SALAH
         // =====================================================================
         function handleSalahCardClick() {
             const salahCount = parseInt(document.getElementById('statSalahCount').textContent, 10) || 0;
@@ -582,8 +732,6 @@
                 setStatusCardFilter('ALL');
                 return;
             }
-
-            // Pastikan tampilkan semua agar posisi baris langsung terlihat & bisa di-scroll
             activeStatusFilter = 'ALL';
             renderScanHistory();
             scrollToFirstWrongRow();
@@ -594,7 +742,7 @@
             if (firstWrongRow) {
                 firstWrongRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 firstWrongRow.classList.remove('highlight-error-row');
-                void firstWrongRow.offsetWidth; // trigger reflow animasi
+                void firstWrongRow.offsetWidth;
                 firstWrongRow.classList.add('highlight-error-row');
             }
         }
@@ -619,15 +767,23 @@
         // =====================================================================
         // LOAD DATA & RENDER TABEL HASIL SCAN
         // =====================================================================
-        async function loadUserData() {
+        async function loadUserData(runReconcile = true) {
             const [ordersRes, scansRes] = await Promise.all([
                 db.from('orders').select('*').eq('session_date', todayDate),
                 db.from('scans').select('*').eq('scan_date', todayDate).order('created_at', { ascending: false })
             ]);
 
             ordersMapByAwb = {};
-            (ordersRes.data || []).forEach(o => { ordersMapByAwb[o.awb] = o; });
+            (ordersRes.data || []).forEach(o => {
+                const cleanAwb = String(o.awb || '').trim().toUpperCase();
+                ordersMapByAwb[cleanAwb] = o;
+            });
+
             allTodayScans = scansRes.data || [];
+
+            if (runReconcile) {
+                await reconcileUnmatchedScansWithOrders();
+            }
 
             populateCourierFilterDropdown();
             renderScanHistory();
@@ -648,7 +804,6 @@
             const picFilter = document.getElementById('filterPicSelect').value;
             const courierFilter = document.getElementById('filterCourierSelect').value;
 
-            // Filter dasar PIC & Ekspedisi untuk menghitung 4 kotak angka
             const baseFiltered = allTodayScans.filter(s => {
                 if (picFilter === 'MY' && s.pic_username !== currentUsername) return false;
                 if (courierFilter !== 'ALL' && s.ekspedisi !== courierFilter) return false;
@@ -658,99 +813,4 @@
             const totalCount = baseFiltered.length;
             const benarCount = baseFiltered.filter(s => s.validation_status === 'BENAR').length;
             const salahCount = baseFiltered.filter(s => s.validation_status === 'SALAH').length;
-            const blmInputCount = baseFiltered.filter(s => s.validation_status === 'KIRIM_DULUAN').length;
-
-            document.getElementById('statTotalCount').textContent = totalCount;
-            document.getElementById('statBenarCount').textContent = benarCount;
-            document.getElementById('statSalahCount').textContent = salahCount;
-            document.getElementById('statBlmInputCount').textContent = blmInputCount;
-
-            // Peta lookup posisi sesi terakhir (jika masih ada di memori)
-            const sessionPosMap = {};
-            if (lastSubmittedSession) {
-                lastSubmittedSession.items.forEach(it => {
-                    sessionPosMap[it.awb] = it;
-                });
-            }
-
-            // Filter tabel berdasarkan kartu yang diklik (jika ada)
-            const tableRows = baseFiltered.filter(s => {
-                if (activeStatusFilter === 'ALL') return true;
-                return s.validation_status === activeStatusFilter;
-            });
-
-            const tbody = document.getElementById('scanHistoryTableBody');
-            if (tableRows.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">Belum ada data scan.</td></tr>`;
-                return;
-            }
-
-            tbody.innerHTML = tableRows.map(s => {
-                const isWrong = s.validation_status === 'SALAH';
-                const isBlmInput = s.validation_status === 'KIRIM_DULUAN';
-                const sessionInfo = sessionPosMap[s.awb];
-
-                const rowBg = isWrong ? 'bg-rose-50/90' : 'bg-white';
-                const awbHighlight = isBlmInput
-                    ? `<span class="bg-amber-400/90 text-slate-950 font-extrabold px-1 rounded leading-relaxed">${s.awb}</span>`
-                    : `<span class="font-bold text-slate-800">${s.awb}</span>`;
-
-                const statusHtml = isWrong
-                    ? `<span class="font-extrabold text-rose-600">Salah</span>`
-                    : isBlmInput
-                    ? `<span class="font-extrabold text-amber-600 leading-tight block">Blm<br>Input</span>`
-                    : `<span class="font-extrabold text-emerald-600">Benar</span>`;
-
-                // Keterangan tambahan khusus jika status SALAH dan termasuk dalam sesi terakhir
-                let sessionNoteHtml = '';
-                if (isWrong && sessionInfo) {
-                    sessionNoteHtml = `
-                        <div class="mt-1 text-[10px] font-sans font-bold text-rose-700 bg-rose-100 border border-rose-200 rounded px-1.5 py-0.5">
-                            Sesi ini: ke-${sessionInfo.orderFromFirst} dr awal / ke-${sessionInfo.orderFromLast} dr akhir
-                        </div>
-                    `;
-                }
-
-                return `
-                    <tr data-awb="${s.awb}" data-status="${s.validation_status}" class="${rowBg} transition">
-                        <td class="py-3 px-2 font-bold text-slate-600 text-[11px] max-w-[78px] truncate">${s.ekspedisi}</td>
-                        <td class="py-3 px-2 font-mono text-[11px] break-all">
-                            ${awbHighlight}
-                            ${sessionNoteHtml}
-                        </td>
-                        <td class="py-3 px-2 font-mono font-bold text-slate-700 text-[11px]">${s.scanned_sku}</td>
-                        <td class="py-3 px-2 text-center text-[11px]">${statusHtml}</td>
-                        <td class="py-3 px-2 text-right text-slate-500 font-semibold text-[11px]">${s.pic_username}</td>
-                    </tr>
-                `;
-            }).join('');
-        }
-
-        function exportUserScanExcel() {
-            if (allTodayScans.length === 0) return alert('Belum ada data scan untuk diunduh.');
-            const rows = allTodayScans.map((s, i) => ({
-                No: i + 1,
-                Tanggal: s.scan_date,
-                Ekspedisi: s.ekspedisi,
-                Resi: s.awb,
-                SKU: s.scanned_sku,
-                Status: s.validation_status,
-                PIC: s.pic_username
-            }));
-            const ws = XLSX.utils.json_to_sheet(rows);
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Scan');
-            XLSX.writeFile(wb, `Hasil_Scan_${currentUsername}_${todayDate}.xlsx`);
-        }
-
-        function setupUserRealtime() {
-            db.channel('wms-user-realtime')
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadUserData())
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => loadUserData())
-                .subscribe();
-        }
-
-        initUserApp();
-    </script>
-</body>
-</html>
+            const blmInputCount = baseFiltered.filter(s => s.validation_status === '
