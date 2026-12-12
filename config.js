@@ -27,10 +27,6 @@ function getTomorrowStr() {
 // MESIN PARSER & CANONICAL KEY (VALIDASI URUTAN BEBAS)
 // ============================================================================
 
-/**
- * Memecah string gabungan SKU huruf murni + angka (contoh: "XYZN1XYZO1XYZF5")
- * menjadi array terstruktur: [{sku: "XYZN", qty: 1}, {sku: "XYZO", qty: 1}, {sku: "XYZF", qty: 5}]
- */
 function parsePureSkuString(str) {
     if (!str) return [];
     const clean = str.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -49,9 +45,6 @@ function parsePureSkuString(str) {
     return Object.keys(map).map(sku => ({ sku, qty: map[sku] }));
 }
 
-/**
- * Membuat tampilan standar dari array items (contoh: "XYZT1XYZB2")
- */
 function buildConvertedSkuLabel(items) {
     return items
         .filter(i => i.qty > 0)
@@ -59,10 +52,6 @@ function buildConvertedSkuLabel(items) {
         .join('');
 }
 
-/**
- * Membuat Kunci Kanonik berurutan abjad agar urutan terbalik tetap terbaca BENAR
- * Contoh: "XYZN1XYZO1XYZF5" -> "XYZF5|XYZN1|XYZO1"
- */
 function buildCanonicalKey(items) {
     return [...items]
         .filter(i => i.qty > 0)
@@ -71,17 +60,11 @@ function buildCanonicalKey(items) {
         .join('|');
 }
 
-/**
- * Menerjemahkan kode SKU mentah (bisa huruf murni atau kode marketplace seperti XYZ662 / XYZ-005)
- * menggunakan kamus sku_mappings.
- * Mengembalikan { resolved: boolean, items: Array, unknownCode: string|null }
- */
 function resolveSkuWithDictionary(rawSku, qty, mappingDict) {
     const code = String(rawSku || '').trim().toUpperCase();
     const numQty = parseInt(qty, 10) || 1;
     if (!code) return { resolved: false, items: [], unknownCode: 'KOSONG' };
 
-    // 1. Cek di kamus sku_mappings terlebih dahulu
     if (mappingDict[code]) {
         const multiplied = mappingDict[code].mapped_items.map(item => ({
             sku: item.sku.toUpperCase(),
@@ -90,57 +73,60 @@ function resolveSkuWithDictionary(rawSku, qty, mappingDict) {
         return { resolved: true, items: multiplied, unknownCode: null };
     }
 
-    // 2. Jika murni huruf saja (misal dari Inputan Ana: XYZT, XYZB), langsung valid
     if (/^[A-Z]+$/.test(code)) {
         return { resolved: true, items: [{ sku: code, qty: numQty }], unknownCode: null };
     }
 
-    // 3. Jika mengandung angka/simbol tapi belum ada di kamus -> tahan & beri notif
     return { resolved: false, items: [], unknownCode: code };
 }
 
 /**
- * Parser Spreadsheet (Inputan Ana & Excel Kilat) dengan logika Fill-Down sel kosong
+ * Parser Spreadsheet (Inputan Ana & Excel Kilat)
+ * - WAJIB memiliki baris Header (No. Pesanan, Resi, SKU, Qty, Ekspedisi, CV/PT, dll.)
+ * - Mendukung mode CV/PT 'AUTO' (membaca langsung dari kolom CV/PT spreadsheet)
+ * - Fill-Down otomatis untuk sel kosong di bawah Resi induk
  */
-function parseSpreadsheetText(rawText, defaultSource = 'ANA', defaultCvPt = 'UMUM') {
+function parseSpreadsheetText(rawText, defaultSource = 'ANA', defaultCvPt = 'AUTO') {
     const lines = rawText.split(/\r?\n/).filter(line => line.trim() !== '');
-    if (lines.length === 0) return [];
+    if (lines.length < 2) {
+        throw new Error('Data minimal harus terdiri dari 1 baris Header dan 1 baris isi data.');
+    }
 
-    // Deteksi pemisah (Tab dari copy-paste Excel/Sheets atau koma/titik koma)
     const delimiter = lines[0].includes('\t') ? '\t' : (lines[0].includes(';') ? ';' : ',');
     const rows = lines.map(l => l.split(delimiter).map(c => c.trim()));
 
-    // Deteksi indeks kolom dari baris header (jika ada)
     let colIdx = { awb: -1, orderNo: -1, sku: -1, qty: -1, ekspedisi: -1, cvPt: -1, city: -1 };
-    let startRow = 0;
+    const headerRow = rows[0].map(c => c.toLowerCase().replace(/\./g, ' ').trim());
 
-    const firstRowLower = rows[0].map(c => c.toLowerCase());
-    const hasHeader = firstRowLower.some(h => ['resi', 'awb', 'sku', 'qty', 'jml', 'jumlah'].includes(h));
+    headerRow.forEach((h, idx) => {
+        if (h.includes('resi') || h.includes('awb') || h.includes('tracking')) colIdx.awb = idx;
+        else if (h.includes('pesanan') || h.includes('order')) colIdx.orderNo = idx;
+        else if (h.includes('sku') || h.includes('produk') || h.includes('barang')) colIdx.sku = idx;
+        else if (h === 'qty' || h.includes('jml') || h.includes('jumlah')) colIdx.qty = idx;
+        else if (h.includes('ekspedisi') || h.includes('kurir') || h.includes('jasa')) colIdx.ekspedisi = idx;
+        else if (h === 'cv' || h === 'pt' || h.includes('cv') || h.includes('pt') || h.includes('entitas') || h.includes('toko')) colIdx.cvPt = idx;
+        else if (h.includes('kota') || h.includes('alamat') || h.includes('tujuan')) colIdx.city = idx;
+    });
 
-    if (hasHeader) {
-        startRow = 1;
-        firstRowLower.forEach((h, idx) => {
-            if (h.includes('resi') || h.includes('awb')) colIdx.awb = idx;
-            else if (h.includes('pesanan') || h.includes('order')) colIdx.orderNo = idx;
-            else if (h.includes('sku') || h.includes('produk')) colIdx.sku = idx;
-            else if (h === 'qty' || h.includes('jml') || h.includes('jumlah')) colIdx.qty = idx;
-            else if (h.includes('ekspedisi') || h.includes('kurir')) colIdx.ekspedisi = idx;
-            else if (h.includes('cv') || h.includes('pt') || h.includes('toko')) colIdx.cvPt = idx;
-            else if (h.includes('kota') || h.includes('alamat')) colIdx.city = idx;
-        });
-    } else {
-        // Fallback urutan standar: Resi | SKU | Qty | Ekspedisi | (Opsional: No Pesanan | CV/PT)
-        colIdx = { awb: 0, sku: 1, qty: 2, ekspedisi: 3, orderNo: 4, cvPt: 5, city: 6 };
+    // Validasi wajib header
+    if (colIdx.awb === -1 || colIdx.sku === -1) {
+        throw new Error(
+            'Header wajib disertakan pada baris pertama!\n' +
+            'Pastikan minimal ada kolom header: "Resi" dan "SKU" (disarankan lengkap: No. Pesanan | Resi | SKU | Qty | Ekspedisi | CV/PT).'
+        );
     }
+
+    const isAutoCv = !defaultCvPt || defaultCvPt.toUpperCase() === 'AUTO';
+    const fallbackCv = isAutoCv ? 'UMUM' : defaultCvPt.toUpperCase();
 
     const parsedRecords = [];
     let lastAwb = '';
     let lastOrderNo = '';
     let lastEkspedisi = '';
-    let lastCvPt = defaultCvPt;
+    let lastCvPt = fallbackCv;
     let lastCity = '';
 
-    for (let i = startRow; i < rows.length; i++) {
+    for (let i = 1; i < rows.length; i++) {
         const r = rows[i];
         const rawAwb = colIdx.awb >= 0 ? (r[colIdx.awb] || '').toUpperCase().replace(/\s+/g, '') : '';
         const rawOrder = colIdx.orderNo >= 0 ? (r[colIdx.orderNo] || '').toUpperCase() : '';
@@ -150,17 +136,18 @@ function parseSpreadsheetText(rawText, defaultSource = 'ANA', defaultCvPt = 'UMU
         const rawCv = colIdx.cvPt >= 0 ? (r[colIdx.cvPt] || '').toUpperCase() : '';
         const rawCity = colIdx.city >= 0 ? (r[colIdx.city] || '').toUpperCase() : '';
 
-        // Logika Fill-Down: Jika Resi kosong, warisi dari baris di atasnya
+        // Logika Fill-Down: Jika Resi baru muncul, reset konteks paket; jika Resi kosong, warisi dari atas
         if (rawAwb) {
             lastAwb = rawAwb;
             lastOrderNo = rawOrder || '';
-            if (rawEksp) lastEkspedisi = rawEksp;
-            if (rawCv) lastCvPt = rawCv;
-            if (rawCity) lastCity = rawCity;
+            lastEkspedisi = rawEksp || 'UMUM';
+            lastCvPt = rawCv ? rawCv : fallbackCv;
+            lastCity = rawCity || '';
         } else {
             if (rawOrder) lastOrderNo = rawOrder;
             if (rawEksp) lastEkspedisi = rawEksp;
             if (rawCv) lastCvPt = rawCv;
+            if (rawCity) lastCity = rawCity;
         }
 
         if (!lastAwb || !rawSku) continue;
@@ -171,7 +158,7 @@ function parseSpreadsheetText(rawText, defaultSource = 'ANA', defaultCvPt = 'UMU
             raw_sku: rawSku,
             qty: isNaN(rawQty) || rawQty <= 0 ? 1 : rawQty,
             ekspedisi: lastEkspedisi || 'UMUM',
-            cv_pt: lastCvPt || defaultCvPt,
+            cv_pt: lastCvPt || fallbackCv,
             destination_city: lastCity || '',
             source: defaultSource
         });
