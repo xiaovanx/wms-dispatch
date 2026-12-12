@@ -2,7 +2,7 @@
 // KONFIGURASI SUPABASE & MESIN LOGIKA WMS DISPATCH
 // ============================================================================
 
-const RAW_SUPABASE_URL = 'https://eblblemojxwbwnriikxu.supabase.co/rest/v1/';
+const RAW_SUPABASE_URL = 'https://eblblemojxwbwnriikxu.supabase.co';
 const RAW_SUPABASE_KEY = 'sb_publishable_NdUMeluouGfSnuENbxl8Kw_jcgXcPTk';
 
 // Pembersih otomatis jika URL mengandung path tambahan atau spasi
