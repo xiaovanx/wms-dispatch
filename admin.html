@@ -114,6 +114,7 @@
         <!-- TAB 1: INPUTAN & HASIL SCAN RESI (SIDE-BY-SIDE)                     -->
         <!-- =================================================================== -->
         <section id="tabMonitor" class="tab-panel space-y-3">
+            <!-- Baris Filter Pencarian & Carry Over -->
             <div class="flex flex-wrap justify-between items-center gap-2 bg-slate-900 p-3 rounded-xl border border-slate-800">
                 <div class="flex flex-wrap items-center gap-2">
                     <input type="text" id="searchResiInput" onkeyup="renderMonitorTable()" placeholder="Cari No. Resi / Pesanan / SKU..."
@@ -141,10 +142,42 @@
                 </div>
             </div>
 
+            <!-- Bilah Ubah Ekspedisi Fleksibel (Satuan / Filter Salah / Batch) -->
+            <div class="flex flex-wrap justify-between items-center gap-2 bg-slate-900/90 border border-slate-800 px-3 py-2.5 rounded-xl text-xs">
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-slate-400">Terpilih: <b id="selectedScanCount" class="text-emerald-400">0</b> Resi</span>
+                    <button type="button" onclick="selectAllWrongEkspedisi()" class="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 px-2.5 py-1 rounded-lg font-semibold transition">
+                        ☑️ Pilih Semua Salah Ekspedisi
+                    </button>
+                    <button type="button" onclick="clearScanSelection()" class="text-slate-400 hover:text-slate-200 px-2 py-1">
+                        Reset Pilihan
+                    </button>
+                </div>
+                <div class="flex items-center gap-2">
+                    <select id="batchTargetEkspSelect" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs">
+                        <option value="">-- Ubah Ekspedisi Terpilih ke --</option>
+                        <option value="JNT">JNT</option>
+                        <option value="SPX">SPX</option>
+                        <option value="NINJA">NINJA</option>
+                        <option value="JNE">JNE</option>
+                        <option value="SICEPAT">SICEPAT</option>
+                        <option value="ANTERAJA">ANTERAJA</option>
+                        <option value="INSTAN & SAMEDAY">INSTAN & SAMEDAY</option>
+                    </select>
+                    <button type="button" onclick="applyBatchChangeScanEkspedisi()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-3 py-1.5 rounded-lg transition">
+                        Ubah Ekspedisi Batch
+                    </button>
+                </div>
+            </div>
+
+            <!-- Tabel Monitoring Utama -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
                 <table class="w-full text-left text-xs border-collapse">
                     <thead class="bg-slate-800/80 text-slate-300 uppercase text-[11px]">
                         <tr>
+                            <th class="p-3 border-b border-slate-700 w-8 text-center">
+                                <input type="checkbox" id="checkAllMonitorRows" onchange="toggleAllMonitorCheckboxes(this.checked)">
+                            </th>
                             <th class="p-3 border-b border-slate-700">No</th>
                             <th class="p-3 border-b border-slate-700">Sumber & CV/PT</th>
                             <th class="p-3 border-b border-slate-700">Data Inputan (Target)</th>
@@ -163,7 +196,7 @@
         <!-- TAB 2: INPUT DATA (ANA / EXCEL KILAT / PDF INSTAN & SAMEDAY)        -->
         <!-- =================================================================== -->
         <section id="tabInput" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <!-- Jalur 1: Inputan Ana (Upload Excel/CSV + Copy-Paste Wajib Header) -->
+            <!-- Jalur 1: Inputan Ana -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
                 <div>
                     <div class="flex items-center justify-between mb-1">
@@ -191,7 +224,7 @@
                 </button>
             </div>
 
-            <!-- Jalur 2: Inputan Kilat (Excel / Copy-Paste) -->
+            <!-- Jalur 2: Inputan Kilat -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
                 <div>
                     <div class="flex items-center justify-between mb-1">
@@ -219,7 +252,7 @@
                 </button>
             </div>
 
-            <!-- Jalur 3: Inputan PDF (Khusus Instan & Sameday) -->
+            <!-- Jalur 3: Inputan PDF -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
                 <div>
                     <div class="flex items-center justify-between mb-1">
@@ -451,6 +484,7 @@
         let skuMappingsDict = {};
         let pendingUnresolvedRows = [];
         let editingOrderObj = null;
+        let selectedScanIds = new Set();
 
         async function initAdmin() {
             document.getElementById('sessionDatePicker').value = selectedDate;
@@ -514,6 +548,13 @@
 
             allOrders = ordersRes.data || [];
             allScans = scansRes.data || [];
+
+            // Bersihkan ID yang sudah tidak ada di allScans
+            const validScanIds = new Set(allScans.map(s => s.id));
+            selectedScanIds.forEach(id => {
+                if (!validScanIds.has(id)) selectedScanIds.delete(id);
+            });
+            document.getElementById('selectedScanCount').textContent = selectedScanIds.size;
 
             buildCvFilterPills();
             renderAllViews();
@@ -588,6 +629,79 @@
             }).join('');
         }
 
+        // =====================================================================
+        // KONTROL SELEKSI & UBAH EKSPEDISI FLEKSIBEL (SATUAN / SALAH / BATCH)
+        // =====================================================================
+        function toggleScanCheckbox(scanId, checked) {
+            if (checked) selectedScanIds.add(scanId);
+            else selectedScanIds.delete(scanId);
+            document.getElementById('selectedScanCount').textContent = selectedScanIds.size;
+        }
+
+        function toggleAllMonitorCheckboxes(checked) {
+            document.querySelectorAll('.scan-row-checkbox').forEach(cb => {
+                cb.checked = checked;
+                const id = parseInt(cb.value, 10);
+                if (checked) selectedScanIds.add(id);
+                else selectedScanIds.delete(id);
+            });
+            document.getElementById('selectedScanCount').textContent = selectedScanIds.size;
+        }
+
+        function clearScanSelection() {
+            selectedScanIds.clear();
+            const masterCb = document.getElementById('checkAllMonitorRows');
+            if (masterCb) masterCb.checked = false;
+            document.getElementById('selectedScanCount').textContent = '0';
+            renderMonitorTable();
+        }
+
+        function selectAllWrongEkspedisi() {
+            const ordersByAwb = {};
+            allOrders.forEach(o => { ordersByAwb[o.awb] = o; });
+
+            selectedScanIds.clear();
+            allScans.forEach(s => {
+                const o = ordersByAwb[s.awb];
+                if (o && o.ekspedisi !== s.ekspedisi) {
+                    selectedScanIds.add(s.id);
+                }
+            });
+
+            document.getElementById('filterStatusSelect').value = 'SALAH_EKSP';
+            renderMonitorTable();
+            document.getElementById('selectedScanCount').textContent = selectedScanIds.size;
+
+            if (selectedScanIds.size === 0) {
+                document.getElementById('filterStatusSelect').value = 'ALL';
+                renderMonitorTable();
+                alert('Tidak ditemukan hasil scan yang salah ekspedisi hari ini.');
+            }
+        }
+
+        async function changeSingleScanEkspedisi(scanId, newEksp) {
+            if (!newEksp) return;
+            const { error } = await db.from('scans').update({ ekspedisi: newEksp }).eq('id', scanId);
+            if (error) return alert('Gagal mengubah ekspedisi: ' + error.message);
+            await reloadDashboard();
+        }
+
+        async function applyBatchChangeScanEkspedisi() {
+            const targetEksp = document.getElementById('batchTargetEkspSelect').value;
+            if (!targetEksp) return alert('Pilih ekspedisi tujuan terlebih dahulu!');
+            if (selectedScanIds.size === 0) return alert('Centang minimal 1 resi hasil scan terlebih dahulu!');
+
+            const ids = Array.from(selectedScanIds);
+            const { error } = await db.from('scans').update({ ekspedisi: targetEksp }).in('id', ids);
+            if (error) return alert('Gagal mengubah ekspedisi batch: ' + error.message);
+
+            selectedScanIds.clear();
+            document.getElementById('selectedScanCount').textContent = '0';
+            document.getElementById('filterStatusSelect').value = 'ALL';
+            await reloadDashboard();
+            alert(`${ids.length} resi berhasil diubah ekspedisinya menjadi ${targetEksp}.`);
+        }
+
         function renderMonitorTable() {
             const search = document.getElementById('searchResiInput').value.trim().toUpperCase();
             const statusFilter = document.getElementById('filterStatusSelect').value;
@@ -624,6 +738,7 @@
                 if (statusFilter === 'BELUM') return r.order && r.order.fulfillment_status === 'BELUM';
                 if (statusFilter === 'TERPENUHI') return r.order && r.order.fulfillment_status === 'TERPENUHI';
                 if (statusFilter === 'CEK_ULANG') return (r.order && r.order.fulfillment_status === 'CEK_ULANG') || (r.scan && r.scan.validation_status === 'SALAH');
+                if (statusFilter === 'SALAH_EKSP') return r.order && r.scan && r.order.ekspedisi !== r.scan.ekspedisi;
                 if (statusFilter === 'REVISED') return r.order && r.order.is_revised;
                 if (statusFilter === 'KIRIM_DULUAN') return r.type === 'PRE_DISPATCH_ONLY' || (r.order && r.order.is_pre_dispatch_matched);
                 return true;
@@ -631,22 +746,41 @@
 
             const tbody = document.getElementById('monitorTableBody');
             if (rows.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-slate-500">Tidak ada data yang sesuai filter.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-slate-500">Tidak ada data yang sesuai filter.</td></tr>`;
                 return;
             }
 
+            const baseEkspOptions = ['JNT', 'SPX', 'NINJA', 'JNE', 'SICEPAT', 'ANTERAJA', 'INSTAN & SAMEDAY', 'UMUM'];
+
             tbody.innerHTML = rows.map((r, idx) => {
+                const s = r.scan;
+                const checkboxHtml = s
+                    ? `<input type="checkbox" value="${s.id}" ${selectedScanIds.has(s.id) ? 'checked' : ''} onchange="toggleScanCheckbox(${s.id}, this.checked)" class="scan-row-checkbox rounded cursor-pointer">`
+                    : `-`;
+
+                const renderEkspDropdown = (scanObj) => {
+                    const optsList = baseEkspOptions.includes(scanObj.ekspedisi)
+                        ? baseEkspOptions
+                        : [scanObj.ekspedisi, ...baseEkspOptions];
+                    const opts = optsList.map(e => `<option value="${e}" ${scanObj.ekspedisi === e ? 'selected' : ''}>${e}</option>`).join('');
+                    return `<select onchange="changeSingleScanEkspedisi(${scanObj.id}, this.value)" title="Ubah Ekspedisi Hasil Scan" class="bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] text-slate-200 focus:border-sky-400">${opts}</select>`;
+                };
+
                 if (r.type === 'PRE_DISPATCH_ONLY') {
-                    const s = r.scan;
                     return `
                         <tr class="bg-sky-950/20 hover:bg-slate-800/60">
+                            <td class="p-3 text-center">${checkboxHtml}</td>
                             <td class="p-3 text-slate-500">${idx + 1}</td>
                             <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-500/20 text-sky-300">KIRIM DULUAN</span></td>
                             <td class="p-3 text-slate-500 italic">Menunggu inputan besok...</td>
                             <td class="p-3 text-center"><span class="text-[11px] text-sky-300">Pre-Dispatch</span></td>
-                            <td class="p-3 bg-slate-900/60 font-mono">
-                                <div class="font-bold text-slate-200">${s.awb} <span class="text-slate-400 font-normal">(${s.ekspedisi})</span></div>
-                                <div class="text-sky-300">${s.scanned_sku}</div>
+                            <td class="p-3 bg-slate-900/60 font-mono space-y-1">
+                                <div class="font-bold text-slate-200 flex flex-wrap items-center gap-1.5">
+                                    <span>${s.awb}</span>
+                                    ${renderEkspDropdown(s)}
+                                </div>
+                                <div class="text-sky-300">${s.scanned_sku} ${s.cv_pt ? `<span class="text-[10px] text-slate-400">[${s.cv_pt}]</span>` : ''}</div>
+                                <div class="text-[10px] text-slate-500">PIC: ${s.pic_username}</div>
                             </td>
                             <td class="p-3 bg-slate-900/60 text-center"><span class="px-2 py-0.5 rounded text-[11px] font-bold bg-sky-500/20 text-sky-300">TERKIRIM DULUAN</span></td>
                             <td class="p-3 text-center">-</td>
@@ -655,8 +789,12 @@
                 }
 
                 const o = r.order;
-                const s = r.scan;
-                const rowHighlight = o.is_revised ? 'bg-amber-500/10' : (o.fulfillment_status === 'CEK_ULANG' ? 'bg-rose-500/10' : 'hover:bg-slate-800/40');
+                const isWrongEksp = s && o.ekspedisi !== s.ekspedisi;
+                const rowHighlight = isWrongEksp
+                    ? 'bg-amber-500/15'
+                    : o.is_revised
+                    ? 'bg-amber-500/10'
+                    : (o.fulfillment_status === 'CEK_ULANG' ? 'bg-rose-500/10' : 'hover:bg-slate-800/40');
 
                 const srcBadge = o.source === 'ANA' ? 'bg-slate-700 text-slate-200'
                     : o.source === 'KILAT' ? 'bg-amber-500/20 text-amber-300'
@@ -676,9 +814,13 @@
                 if (s) {
                     const isMatch = o.canonical_key === s.canonical_key;
                     scanCellHtml = `
-                        <div class="font-bold text-slate-200">${s.awb} <span class="text-slate-400 font-normal">(${s.ekspedisi})</span></div>
-                        <div class="${isMatch ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${s.scanned_sku}</div>
+                        <div class="font-bold text-slate-200 flex flex-wrap items-center gap-1.5">
+                            <span>${s.awb}</span>
+                            ${renderEkspDropdown(s)}
+                        </div>
+                        <div class="${isMatch ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${s.scanned_sku} ${s.cv_pt ? `<span class="text-[10px] text-slate-400">[${s.cv_pt}]</span>` : ''}</div>
                         <div class="text-[10px] text-slate-500">PIC: ${s.pic_username}</div>
+                        ${isWrongEksp ? `<div class="text-[10px] text-amber-300 font-bold mt-0.5">⚠️ Salah Ekspedisi (Seharusnya: ${o.ekspedisi})</div>` : ''}
                     `;
                     scanStatusHtml = isMatch
                         ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/20 text-emerald-300">BENAR</span>`
@@ -690,6 +832,7 @@
 
                 return `
                     <tr class="${rowHighlight}">
+                        <td class="p-3 text-center">${checkboxHtml}</td>
                         <td class="p-3 text-slate-500">${idx + 1}</td>
                         <td class="p-3 space-y-1">
                             <div>
@@ -705,7 +848,7 @@
                             ${o.revision_note ? `<div class="text-[10px] text-amber-300 mt-0.5">⚠️ ${o.revision_note}</div>` : ''}
                         </td>
                         <td class="p-3 text-center">${inputStatusBadge}</td>
-                        <td class="p-3 bg-slate-900/50 font-mono">${scanCellHtml}</td>
+                        <td class="p-3 bg-slate-900/50 font-mono space-y-0.5">${scanCellHtml}</td>
                         <td class="p-3 bg-slate-900/50 text-center">${scanStatusHtml}</td>
                         <td class="p-3 text-center">
                             <button onclick="openEditOrderModal(${o.id})" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1 rounded text-[11px] text-amber-300">
@@ -718,9 +861,7 @@
         }
 
         // =====================================================================
-        // 5. PEMROSESAN INPUTAN ANA, KILAT & PDF
-        //    - Resi yang sama (meski beda No. Pesanan) digabung jadi 1 resi
-        //    - Simpan raw_ekspedisi di meta untuk Laporan Alamat
+        // PEMROSESAN INPUTAN ANA, KILAT & PDF
         // =====================================================================
         async function processPasteInput(sourceType) {
             const textEl = sourceType === 'ANA' ? document.getElementById('anaPasteBox')
@@ -755,14 +896,13 @@
                     return;
                 }
 
-                // Kunci penggabungan: packet_key (Resi untuk Reguler; Resi/No.Pesanan untuk Instan & Sameday)
                 const key = rec.packet_key;
                 if (!groupedByPacket[key]) {
                     groupedByPacket[key] = {
                         awb: rec.awb,
                         orderNumbers: new Set(),
-                        ekspedisi: rec.ekspedisi, // Sudah dinormalisasi (misal INSTAN & SAMEDAY)
-                        rawEkspedisi: rec.raw_ekspedisi, // Kurir asli (misal ANTERAJASAMEDAY)
+                        ekspedisi: rec.ekspedisi,
+                        rawEkspedisi: rec.raw_ekspedisi,
                         cv_pt: rec.cv_pt,
                         destination_city: rec.destination_city,
                         source: sourceType,
@@ -912,7 +1052,6 @@
                     }
                 }
             }
-            
 
             textEl.value = '';
             await reloadDashboard();
@@ -1313,9 +1452,6 @@
                 </tr>
             `;
 
-            // Laporan Ekspedisi & Alamat:
-            // Mengelompokkan berdasarkan Induk Kurir Asli (raw_courier -> normalizeReportBaseCourier)
-            // Contoh: ANTERAJA, ANTERAJA SAMEDAY, ANTER AJA REGULER -> ANTERAJA
             const ekspStats = {};
             const handoverEkspSet = new Set();
 
@@ -1486,7 +1622,7 @@
                 lintasHariNotes.push({
                     'Kategori': 'KIRIM DULUAN (Menunggu Inputan Besok)',
                     'No_Resi': s.awb,
-                    'CV_PT': 'MENUNGGU_ANA',
+                    'CV_PT': s.cv_pt || 'MENUNGGU_ANA',
                     'Ekspedisi': s.ekspedisi,
                     'Rincian_Barang': s.scanned_sku
                 });
@@ -1510,4 +1646,4 @@
         initAdmin();
     </script>
 </body>
-</html>
+    </html>
