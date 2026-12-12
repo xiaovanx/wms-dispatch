@@ -6,11 +6,8 @@
     <title>Admin WMS Dispatch - Pusat Kendali & Laporan</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <!-- SheetJS untuk baca & ekspor Excel (.xlsx) -->
     <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
-    <!-- PDF.js untuk ekstrak teks PDF Instan & Sameday -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <!-- jsPDF untuk cetak PDF Handover A5 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 </head>
@@ -73,7 +70,6 @@
                 <div class="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden">
                     <div id="mainProgressBar" class="bg-emerald-500 h-full transition-all duration-300" style="width: 0%"></div>
                 </div>
-                <!-- Mini Progress Bar per Ekspedisi -->
                 <div id="ekspedisiProgressGrid" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 mt-2.5 pt-2 border-t border-slate-800/80"></div>
             </div>
         </div>
@@ -166,19 +162,27 @@
         <!-- TAB 2: INPUT DATA (ANA / EXCEL KILAT / PDF INSTAN & SAMEDAY)        -->
         <!-- =================================================================== -->
         <section id="tabInput" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <!-- Jalur 1: Inputan Ana -->
+            <!-- Jalur 1: Inputan Ana (Upload Excel/CSV + Copy-Paste Wajib Header) -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
                 <div>
                     <div class="flex items-center justify-between mb-1">
                         <h2 class="font-bold text-sm text-sky-400">1. Inputan Ana (Smart Upsert)</h2>
-                        <span class="text-[10px] bg-sky-500/20 text-sky-300 px-2 py-0.5 rounded">Anti-Duplikat</span>
+                        <span class="text-[10px] bg-sky-500/20 text-sky-300 px-2 py-0.5 rounded">Wajib Header</span>
                     </div>
-                    <p class="text-[11px] text-slate-400 mb-3">Copy-paste seluruh baris dari spreadsheet Ana (otomatis fill-down sel kosong & deteksi revisi).</p>
-                    <div class="mb-2">
-                        <label class="block text-[11px] text-slate-400 mb-1">Default CV/PT (jika kolom CV/PT tidak ada di sheet):</label>
-                        <input type="text" id="anaDefaultCv" value="CV SNM" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs uppercase">
+                    <p class="text-[11px] text-slate-400 mb-3">Upload file Excel/CSV atau copy-paste beserta baris <b>Header</b> (No. Pesanan, Resi, SKU, Qty, Ekspedisi, CV/PT).</p>
+                    <div class="grid grid-cols-2 gap-2 mb-2">
+                        <div>
+                            <label class="block text-[11px] text-slate-400 mb-1">CV/PT (Ketik <b class="text-sky-300">AUTO</b> baca kolom):</label>
+                            <input type="text" id="anaDefaultCv" value="AUTO" placeholder="AUTO atau ketik manual..."
+                                class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs uppercase">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] text-slate-400 mb-1">Upload Excel (.xlsx/.csv):</label>
+                            <input type="file" id="anaExcelFile" accept=".xlsx,.xls,.csv" onchange="handleExcelUpload(event, 'anaPasteBox')"
+                                class="w-full text-[11px] text-slate-300 file:bg-slate-800 file:border-0 file:rounded file:px-2 file:py-1 file:text-sky-300">
+                        </div>
                     </div>
-                    <textarea id="anaPasteBox" rows="9" placeholder="Tempel (Ctrl+V) data dari spreadsheet di sini...&#10;Contoh:&#10;Resi&#9;SKU&#9;Qty&#9;Ekspedisi&#9;CV/PT&#10;JX123&#9;XYZT&#9;1&#9;JNT&#9;CV SNM&#10;&#9;XYZB&#9;2&#9;JNT&#9;CV SNM"
+                    <textarea id="anaPasteBox" rows="8" placeholder="Tempel (Ctrl+V) beserta Header atau upload Excel...&#10;Contoh Header wajib:&#10;No. Pesanan&#9;Resi&#9;SKU&#9;Qty&#9;Ekspedisi&#9;CV/PT&#10;ORD001&#9;JX123&#9;XYZT&#9;1&#9;JNT&#9;CV SNM&#10;&#9;&#9;XYZB&#9;2&#9;&#9;"
                         class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs font-mono focus:outline-none focus:border-sky-400"></textarea>
                 </div>
                 <button onclick="processPasteInput('ANA')" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 rounded-lg text-xs">
@@ -193,19 +197,20 @@
                         <h2 class="font-bold text-sm text-amber-400">2. Inputan Kilat (Excel / Paste)</h2>
                         <span class="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded">Pakai Kamus SKU</span>
                     </div>
-                    <p class="text-[11px] text-slate-400 mb-3">Unggah file Excel/CSV atau paste data kilat. SKU berkode (misal XYZ662) otomatis diterjemahkan.</p>
+                    <p class="text-[11px] text-slate-400 mb-3">Unggah file Excel/CSV atau paste data kilat beserta <b>Header</b>. SKU berkode (misal XYZ662) otomatis diterjemahkan.</p>
                     <div class="grid grid-cols-2 gap-2 mb-2">
                         <div>
-                            <label class="block text-[11px] text-slate-400 mb-1">CV/PT Batch Ini:</label>
-                            <input type="text" id="kilatDefaultCv" value="CV SNM" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs uppercase">
+                            <label class="block text-[11px] text-slate-400 mb-1">CV/PT (<b class="text-amber-300">AUTO</b> baca kolom):</label>
+                            <input type="text" id="kilatDefaultCv" value="AUTO" placeholder="AUTO atau ketik manual..."
+                                class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs uppercase">
                         </div>
                         <div>
                             <label class="block text-[11px] text-slate-400 mb-1">Upload Excel (.xlsx/.csv):</label>
-                            <input type="file" id="kilatExcelFile" accept=".xlsx,.xls,.csv" onchange="handleKilatExcelUpload(event)"
+                            <input type="file" id="kilatExcelFile" accept=".xlsx,.xls,.csv" onchange="handleExcelUpload(event, 'kilatPasteBox')"
                                 class="w-full text-[11px] text-slate-300 file:bg-slate-800 file:border-0 file:rounded file:px-2 file:py-1 file:text-amber-300">
                         </div>
                     </div>
-                    <textarea id="kilatPasteBox" rows="8" placeholder="Atau copy-paste baris dari Excel Kilat di sini..."
+                    <textarea id="kilatPasteBox" rows="8" placeholder="Tempel (Ctrl+V) beserta Header atau upload Excel Kilat..."
                         class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs font-mono focus:outline-none focus:border-amber-400"></textarea>
                 </div>
                 <button onclick="processPasteInput('KILAT')" class="w-full bg-amber-600 hover:bg-amber-500 text-white font-bold py-2.5 rounded-lg text-xs">
@@ -222,7 +227,7 @@
                     </div>
                     <p class="text-[11px] text-slate-400 mb-3">Upload PDF resi Instan/Sameday untuk mengekstrak No. Resi, Pesanan, dan SKU (tetap bisa diedit setelah masuk).</p>
                     <div class="mb-2">
-                        <label class="block text-[11px] text-slate-400 mb-1">CV/PT Batch PDF:</label>
+                        <label class="block text-[11px] text-slate-400 mb-1">CV/PT Batch PDF (Manual atau AUTO):</label>
                         <input type="text" id="pdfDefaultCv" value="CV SNM" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs uppercase">
                     </div>
                     <div class="border-2 border-dashed border-slate-700 rounded-xl p-4 text-center mb-2">
@@ -242,7 +247,6 @@
         <!-- TAB 3: KELOLA SKU & KAMUS KONVERSI                                  -->
         <!-- =================================================================== -->
         <section id="tabSku" class="tab-panel hidden grid grid-cols-1 md:grid-cols-2 gap-4">
-            <!-- Form Tambah / Update Kamus Mapping SKU -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
                 <h2 class="font-bold text-sm text-emerald-400">Daftarkan / Ubah Kode SKU Marketplace & PDF</h2>
                 <p class="text-xs text-slate-400">Contoh: Kode <code class="text-amber-300">XYZ662</code> diterjemahkan menjadi <code class="text-emerald-300">XYZT</code> (Qty 2) + <code class="text-emerald-300">XYZO</code> (Qty 1).</p>
@@ -270,7 +274,6 @@
                 </div>
             </div>
 
-            <!-- Daftar Kamus SKU Aktif -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
                 <h2 class="font-bold text-sm text-slate-200 mb-3">Kamus Mapping SKU Tersimpan</h2>
                 <div class="max-h-96 overflow-y-auto">
@@ -321,7 +324,6 @@
         <!-- TAB 5: LAPORAN PRODUK (COPYABLE) & EKSPEDISI + CETAK PDF HANDOVER   -->
         <!-- =================================================================== -->
         <section id="tabLaporan" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <!-- Laporan Produk Fisik Murni -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
                 <div class="flex flex-wrap justify-between items-center gap-2">
                     <div>
@@ -353,7 +355,6 @@
                 </table>
             </div>
 
-            <!-- Laporan Ekspedisi, Alamat & Cetak PDF Handover A5 -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
                 <div class="flex flex-wrap justify-between items-center gap-2">
                     <div>
@@ -447,12 +448,9 @@
         let allOrders = [];
         let allScans = [];
         let skuMappingsDict = {};
-        let pendingUnresolvedRows = []; // Menyimpan baris yang tertahan karena kode SKU belum dikenal
+        let pendingUnresolvedRows = [];
         let editingOrderObj = null;
 
-        // =====================================================================
-        // 1. AUTENTIKASI & INISIALISASI
-        // =====================================================================
         async function initAdmin() {
             document.getElementById('sessionDatePicker').value = selectedDate;
             const { data: { session } } = await db.auth.getSession();
@@ -505,9 +503,6 @@
             activeBtn.classList.add('border-emerald-400', 'text-emerald-400');
         }
 
-        // =====================================================================
-        // 2. MUAT DATA & FILTER CV/PT
-        // =====================================================================
         async function reloadDashboard() {
             selectedDate = document.getElementById('sessionDatePicker').value || getTodayStr();
 
@@ -557,9 +552,6 @@
             renderProductAndEkspedisiReports();
         }
 
-        // =====================================================================
-        // 3. PROGRESS BAR UTAMA & PER EKSPEDISI
-        // =====================================================================
         function updateProgressBars() {
             const orders = getFilteredOrders().filter(o => o.fulfillment_status !== 'CARRY_OVER');
             const total = orders.length;
@@ -569,7 +561,6 @@
             document.getElementById('mainProgressText').textContent = `${pct}% (${done} / ${total} Paket)`;
             document.getElementById('mainProgressBar').style.width = `${pct}%`;
 
-            // Mini progress bar per ekspedisi
             const byEksp = {};
             orders.forEach(o => {
                 if (!byEksp[o.ekspedisi]) byEksp[o.ekspedisi] = { total: 0, done: 0 };
@@ -596,9 +587,6 @@
             }).join('');
         }
 
-        // =====================================================================
-        // 4. TAB 1: RENDER INPUTAN & HASIL SCAN (SIDE-BY-SIDE)
-        // =====================================================================
         function renderMonitorTable() {
             const search = document.getElementById('searchResiInput').value.trim().toUpperCase();
             const statusFilter = document.getElementById('filterStatusSelect').value;
@@ -610,7 +598,6 @@
             const orders = getFilteredOrders();
             const orderAwbs = new Set(orders.map(o => o.awb));
 
-            // Gabungkan order + scan "Kirim Duluan" yang belum punya order hari ini
             let rows = orders.map(o => ({
                 type: 'ORDER',
                 order: o,
@@ -625,7 +612,6 @@
                 });
             }
 
-            // Filter pencarian & status
             rows = rows.filter(r => {
                 const awb = r.order ? r.order.awb : r.scan.awb;
                 const sku = r.order ? r.order.converted_sku : r.scan.scanned_sku;
@@ -713,6 +699,7 @@
                         </td>
                         <td class="p-3 font-mono">
                             <div class="font-bold text-white">${o.awb} <span class="text-slate-400 font-normal">| ${o.ekspedisi}</span></div>
+                            ${o.order_number ? `<div class="text-[10px] text-slate-400">Order: ${o.order_number}</div>` : ''}
                             <div class="text-sky-300 font-bold">${o.converted_sku}</div>
                             ${o.revision_note ? `<div class="text-[10px] text-amber-300 mt-0.5">⚠️ ${o.revision_note}</div>` : ''}
                         </td>
@@ -730,7 +717,7 @@
         }
 
         // =====================================================================
-        // 5. PEMROSESAN INPUTAN ANA, KILAT & PDF (SMART UPSERT & PRE-DISPATCH)
+        // 5. PEMROSESAN INPUTAN ANA, KILAT & PDF (WAJIB HEADER & AUTO CV/PT)
         // =====================================================================
         async function processPasteInput(sourceType) {
             const textEl = sourceType === 'ANA' ? document.getElementById('anaPasteBox')
@@ -739,24 +726,29 @@
 
             const defaultCv = (sourceType === 'ANA' ? document.getElementById('anaDefaultCv').value
                 : sourceType === 'KILAT' ? document.getElementById('kilatDefaultCv').value
-                : document.getElementById('pdfDefaultCv').value).trim().toUpperCase() || 'UMUM';
+                : document.getElementById('pdfDefaultCv').value).trim().toUpperCase() || 'AUTO';
 
             const rawText = textEl.value.trim();
             if (!rawText) return alert('Data masih kosong!');
 
-            const rawRecords = parseSpreadsheetText(rawText, sourceType, defaultCv);
-            if (rawRecords.length === 0) return alert('Tidak ditemukan baris valid (pastikan ada kolom Resi dan SKU).');
+            let rawRecords = [];
+            try {
+                rawRecords = parseSpreadsheetText(rawText, sourceType, defaultCv);
+            } catch (err) {
+                return alert(err.message);
+            }
 
-            // Terjemahkan SKU memakai Kamus Mapping & kelompokkan per AWB
+            if (rawRecords.length === 0) {
+                return alert('Tidak ditemukan baris data di bawah header. Pastikan ada baris isi di bawah judul kolom.');
+            }
+
             const groupedByAwb = {};
             const unknownCodes = new Set();
-            const failedRawRecords = [];
 
             rawRecords.forEach(rec => {
                 const resolved = resolveSkuWithDictionary(rec.raw_sku, rec.qty, skuMappingsDict);
                 if (!resolved.resolved) {
                     unknownCodes.add(resolved.unknownCode);
-                    failedRawRecords.push(rec);
                     return;
                 }
 
@@ -777,7 +769,6 @@
                 });
             });
 
-            // Jika ada kode SKU baru yang belum terdaftar di kamus
             if (unknownCodes.size > 0) {
                 pendingUnresolvedRows = { sourceType, defaultCv, rawText };
                 document.getElementById('unknownSkuList').textContent = Array.from(unknownCodes).join(', ');
@@ -789,14 +780,12 @@
             const awbList = Object.keys(groupedByAwb);
             if (awbList.length === 0) return;
 
-            // Ambil data existing hari ini & scan "Kirim Duluan" kemarin untuk Smart Upsert
             const existingMap = {};
             allOrders.forEach(o => { existingMap[o.awb] = o; });
 
             const scansTodayMap = {};
             allScans.forEach(s => { scansTodayMap[s.awb] = s; });
 
-            // Cek scan kemarin yang berstatus KIRIM_DULUAN
             const { data: yesterdayPreScans } = await db.from('scans')
                 .select('*')
                 .lt('scan_date', selectedDate)
@@ -820,15 +809,12 @@
                 const existing = existingMap[awb];
 
                 if (existing) {
-                    // 1. Jika baris dikunci manual Admin (🔒), abaikan timpaan
                     if (existing.is_locked) {
                         countLockedSkipped++;
                         continue;
                     }
 
-                    // 2. Jika 100% identik, lewati (Anti-duplikat)
                     if (existing.canonical_key === canonicalKey && existing.cv_pt === g.cv_pt && existing.ekspedisi === g.ekspedisi) {
-                        // Jika sebelumnya INSTAN_PDF dan sekarang masuk di ANA, perbarui label sumbernya saja
                         if (existing.source !== 'ANA' && sourceType === 'ANA') {
                             await db.from('orders').update({ source: 'ANA', revision_note: 'Sinkron dari Ana (Eks-Instan/Kilat)' }).eq('id', existing.id);
                         }
@@ -836,7 +822,6 @@
                         continue;
                     }
 
-                    // 3. Jika terjadi perubahan SKU atau Qty saat paste ulang -> Tandai Revisi!
                     const revNote = `Awal: ${existing.converted_sku} -> Revisi (${sourceType}): ${convertedSku}`;
                     const todayScan = scansTodayMap[awb];
                     let newStatus = existing.fulfillment_status;
@@ -850,6 +835,7 @@
                         canonical_key: canonicalKey,
                         cv_pt: g.cv_pt,
                         ekspedisi: g.ekspedisi,
+                        order_number: g.order_number || existing.order_number,
                         source: sourceType,
                         is_revised: true,
                         revision_note: revNote,
@@ -859,7 +845,6 @@
 
                     countRevised++;
                 } else {
-                    // Baris baru: cek apakah sudah ter-scan hari ini atau dikirim kemarin (Kirim Duluan)
                     const todayScan = scansTodayMap[awb];
                     const preScan = preDispatchMap[awb];
 
@@ -874,7 +859,6 @@
                         status = 'TERPENUHI';
                         isPreMatched = true;
                         actualScanDate = preScan.scan_date;
-                        // Tandai scan kemarin sudah klop
                         await db.from('scans').update({ validation_status: 'BENAR' }).eq('id', preScan.id);
                     }
 
@@ -898,7 +882,6 @@
             }
 
             if (toInsert.length > 0) {
-                // Insert bertahap per 500 baris agar aman untuk 5.000+ baris sekaligus
                 for (let i = 0; i < toInsert.length; i += 500) {
                     const chunk = toInsert.slice(i, i + 500);
                     await db.from('orders').insert(chunk);
@@ -911,8 +894,8 @@
             alert(`Selesai memproses ${sourceType}:\n• ${countInserted} Resi Baru ditambahkan\n• ${countSkipped} Resi Identik dilewati (anti-duplikat)\n• ${countRevised} Resi Terdeteksi Revisi (ditandai)\n• ${countLockedSkipped} Resi Terkunci Manual (🔒) dilindungi`);
         }
 
-        // Upload File Excel untuk Jalur Kilat
-        function handleKilatExcelUpload(event) {
+        // Upload File Excel/CSV universal (dipakai oleh Inputan Ana maupun Inputan Kilat)
+        function handleExcelUpload(event, targetTextareaId) {
             const file = event.target.files[0];
             if (!file) return;
             const reader = new FileReader();
@@ -920,17 +903,16 @@
                 const wb = XLSX.read(e.target.result, { type: 'array' });
                 const ws = wb.Sheets[wb.SheetNames[0]];
                 const tsv = XLSX.utils.sheet_to_csv(ws, { FS: '\t' });
-                document.getElementById('kilatPasteBox').value = tsv;
+                document.getElementById(targetTextareaId).value = tsv;
             };
             reader.readAsArrayBuffer(file);
         }
 
-        // Upload PDF Label Instan & Sameday
         async function handlePdfUpload(event) {
             const files = event.target.files;
             if (!files || files.length === 0) return;
 
-            let extractedLines = ['Resi\tSKU\tQty\tEkspedisi\tNoPesanan'];
+            let extractedLines = ['Resi\tSKU\tQty\tEkspedisi\tNo. Pesanan'];
 
             for (const file of files) {
                 const buf = await file.arrayBuffer();
@@ -941,7 +923,6 @@
                     const content = await page.getTextContent();
                     const pageText = content.items.map(i => i.str).join(' ');
 
-                    // Ekstraksi pola umum resi, no pesanan, dan SKU dari label Instan/Sameday
                     const awbMatch = pageText.match(/(?:Resi|AWB|Tracking|No\.?\s*Pengiriman)[:\s]*([A-Z0-9-]{8,25})/i);
                     const orderMatch = pageText.match(/(?:Pesanan|Order\s*ID|No\.?\s*Order)[:\s]*([A-Z0-9-]{8,25})/i);
                     const ekspMatch = pageText.match(/(GOJEK|GOSEND|GRAB|SHOPEE\s*INSTANT|INSTANT|SAMEDAY|SPX|JNT)/i);
@@ -960,9 +941,6 @@
             document.getElementById('pdfPreviewBox').value = extractedLines.join('\n');
         }
 
-        // =====================================================================
-        // 6. KELOLA SKU & KAMUS KONVERSI
-        // =====================================================================
         async function loadSkuMappings() {
             const { data } = await db.from('sku_mappings').select('*').order('raw_code', { ascending: true });
             skuMappingsDict = {};
@@ -1041,9 +1019,10 @@
             await loadSkuMappings();
             alert(`Kamus ${rawCode} -> ${previewLabel} berhasil disimpan!`);
 
-            // Auto-reprocess jika ada data yang tadi tertahan
             if (pendingUnresolvedRows && pendingUnresolvedRows.rawText) {
-                const box = pendingUnresolvedRows.sourceType === 'KILAT' ? document.getElementById('kilatPasteBox') : document.getElementById('pdfPreviewBox');
+                const box = pendingUnresolvedRows.sourceType === 'ANA' ? document.getElementById('anaPasteBox')
+                    : pendingUnresolvedRows.sourceType === 'KILAT' ? document.getElementById('kilatPasteBox')
+                    : document.getElementById('pdfPreviewBox');
                 box.value = pendingUnresolvedRows.rawText;
                 await processPasteInput(pendingUnresolvedRows.sourceType);
             }
@@ -1055,9 +1034,6 @@
             await loadSkuMappings();
         }
 
-        // =====================================================================
-        // 7. MODAL EDIT & KUNCI MANUAL ORDER (🔒)
-        // =====================================================================
         function openEditOrderModal(orderId) {
             const order = allOrders.find(o => o.id === orderId);
             if (!order) return;
@@ -1159,9 +1135,6 @@
             await reloadDashboard();
         }
 
-        // =====================================================================
-        // 8. TAB 4: PIVOT CROSSCHECK OTOMATIS (CV/PT & EKSPEDISI -> KLOP)
-        // =====================================================================
         function renderPivotCrosscheck() {
             const orders = getFilteredOrders().filter(o => o.fulfillment_status !== 'CARRY_OVER');
             const scansByAwb = {};
@@ -1262,9 +1235,6 @@
             `;
         }
 
-        // =====================================================================
-        // 9. TAB 5: LAPORAN PRODUK (COPYABLE) & EKSPEDISI + PDF HANDOVER A5
-        // =====================================================================
         let cachedProductRows = [];
 
         function renderProductAndEkspedisiReports() {
@@ -1274,14 +1244,12 @@
             const targetSkuTotals = {};
             const actualSkuTotals = {};
 
-            // Target dari Inputan Hari Ini
             orders.forEach(o => {
                 (o.raw_items || []).forEach(it => {
                     targetSkuTotals[it.sku] = (targetSkuTotals[it.sku] || 0) + it.qty;
                 });
             });
 
-            // Aktual Fisik Keluar Hari Ini (berdasarkan scan_date = selectedDate, anti-ganda Pre-Dispatch)
             allScans.forEach(s => {
                 if (selectedCvFilter !== 'ALL' && !orderAwbSet.has(s.awb)) return;
                 (s.parsed_items || []).forEach(it => {
@@ -1320,7 +1288,6 @@
                 </tr>
             `;
 
-            // Laporan Ekspedisi & Alamat
             const ekspStats = {};
             orders.forEach(o => {
                 if (!ekspStats[o.ekspedisi]) ekspStats[o.ekspedisi] = { target: 0, valid: 0, cities: {} };
@@ -1377,7 +1344,6 @@
             alert(`Laporan Produk (${format}) berhasil disalin ke clipboard!`);
         }
 
-        // Cetak PDF Handover A5
         async function generateHandoverPdf() {
             const ekspFilter = document.getElementById('pdfHandoverEkspSelect').value;
             const orders = getFilteredOrders().filter(o =>
@@ -1423,9 +1389,6 @@
             doc.save(`${hoNumber}_${ekspFilter}.pdf`);
         }
 
-        // =====================================================================
-        // 10. MANAJEMEN LINTAS HARI (CARRY OVER) & TUTUP BUKU EXCEL MULTI-SHEET
-        // =====================================================================
         async function carryOverUnfulfilled() {
             const unfulfilled = getFilteredOrders().filter(o => o.fulfillment_status === 'BELUM' || o.fulfillment_status === 'CEK_ULANG');
             if (unfulfilled.length === 0) return alert('Semua paket sudah terpenuhi (tidak ada yang perlu dipindahkan ke besok).');
@@ -1450,7 +1413,6 @@
 
             const wb = XLSX.utils.book_new();
 
-            // Sheet 1: Laporan Produk
             const prodSheetData = cachedProductRows.map(r => ({
                 'SKU Murni': r.sku,
                 'Target Inputan': r.target,
@@ -1459,7 +1421,6 @@
             }));
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(prodSheetData), 'Laporan_Produk');
 
-            // Sheet 2: Detail Inputan & Scan
             const detailData = allOrders.map(o => ({
                 'Tanggal': o.session_date,
                 'CV_PT': o.cv_pt,
@@ -1474,7 +1435,6 @@
             }));
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailData), 'Detail_Inputan');
 
-            // Sheet 3: Catatan Lintas Hari (Carry Over & Kirim Duluan)
             const orderAwbs = new Set(allOrders.map(o => o.awb));
             const lintasHariNotes = [];
 
@@ -1502,7 +1462,6 @@
 
             XLSX.writeFile(wb, `Backup_Dispatch_${selectedDate}.xlsx`);
 
-            // Jalankan auto-cleanup data > 14 hari di Supabase agar database tetap enteng
             await db.rpc('cleanup_old_operational_data', { p_days_to_keep: 14 });
             alert('Backup Excel berhasil diunduh & pemeliharaan database selesai!');
         }
