@@ -3,359 +3,281 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Scan Dispatch - Gudang Depok</title>
+    <title>WMS Dispatch Scanner - Operasional Gudang</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+    <style>
+        @keyframes pulseHighlight {
+            0%, 100% { background-color: rgba(254, 202, 202, 0.9); }
+            50% { background-color: rgba(254, 240, 138, 0.95); }
+        }
+        .highlight-error-row {
+            animation: pulseHighlight 1.2s ease-in-out 3;
+        }
+    </style>
 </head>
-<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col font-sans">
+<body class="bg-slate-100 text-slate-800 min-h-screen font-sans pb-16">
 
     <!-- LOGIN OVERLAY -->
     <div id="loginBox" class="fixed inset-0 bg-slate-900/95 z-50 flex items-center justify-center p-4">
         <div class="bg-white border border-slate-200 rounded-2xl p-6 w-full max-w-sm shadow-2xl">
-            <h1 class="text-xl font-extrabold text-sky-600 mb-1">Scan Dispatch</h1>
-            <p class="text-xs text-slate-500 mb-5">Masuk dengan akun PIC Gudang Depok</p>
+            <h1 class="text-xl font-extrabold text-teal-600 mb-1">WMS Dispatch Scanner</h1>
+            <p class="text-xs text-slate-500 mb-5">Masuk menggunakan akun PIC Gudang</p>
             <form id="loginForm" class="space-y-4">
                 <div>
-                    <label class="block text-xs font-semibold text-slate-600 mb-1">Email PIC</label>
-                    <input type="email" id="loginEmail" required placeholder="pic@wms.local"
-                        class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-sky-500">
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Email Akun</label>
+                    <input type="email" id="loginEmail" required placeholder="irvan@wms.local"
+                        class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-teal-500">
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-600 mb-1">Password</label>
-                    <input type="password" id="loginPass" required placeholder="••••••••"
-                        class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-sky-500">
+                    <input type="password" id="loginPassword" required placeholder="••••••••"
+                        class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-teal-500">
                 </div>
-                <button type="submit" class="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:opacity-95 text-white font-bold py-2.5 rounded-xl shadow transition">
-                    Masuk Kerja
+                <button type="submit" class="w-full bg-teal-600 hover:bg-teal-500 text-white font-bold py-3 rounded-xl transition shadow">
+                    Masuk & Mulai Scan
                 </button>
-                <p id="loginError" class="text-xs text-rose-500 hidden"></p>
+                <p id="loginError" class="text-xs text-rose-600 hidden"></p>
             </form>
         </div>
     </div>
 
-    <!-- TOP HEADER GRADIENT (SESUAI DESAIN FOTO) -->
-    <header class="bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 text-white rounded-b-3xl shadow-md px-4 pt-4 pb-5 sticky top-0 z-30">
-        <div class="max-w-3xl mx-auto">
-            <div class="flex justify-between items-start gap-2">
-                <div>
-                    <h1 class="text-2xl font-extrabold tracking-tight leading-tight">Scan Dispatch</h1>
-                    <p class="text-xs text-cyan-50/90 mt-0.5">Resi keluar dari Gudang Depok • <span id="sessionDateLabel">-</span></p>
+    <!-- HEADER BAR -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-lg mx-auto px-4 py-2.5 flex justify-between items-center">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="font-extrabold text-teal-600 text-sm tracking-tight">DISPATCH SCANNER</span>
+                    <span id="headerDateBadge" class="text-[11px] bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md font-semibold text-slate-600">-</span>
                 </div>
-
-                <!-- Kartu User + Pengaturan + Logout -->
-                <div class="bg-white/20 backdrop-blur-sm border border-white/25 rounded-2xl px-3 py-2 text-right shrink-0">
-                    <div class="text-xs font-semibold">Halo, <b id="picNameLabel">-</b></div>
-                    <div class="flex items-center justify-end gap-1.5 mt-1.5">
-                        <button type="button" onclick="openSettingsModal()" title="Pengaturan Default CV/PT"
-                            class="bg-white/25 hover:bg-white/35 text-white text-[11px] font-semibold px-2.5 py-1 rounded-lg transition">
-                            ⚙️ Atur
-                        </button>
-                        <button type="button" onclick="logoutUser()"
-                            class="bg-white/25 hover:bg-rose-500 text-white text-[11px] font-semibold px-2.5 py-1 rounded-lg transition">
-                            Logout
-                        </button>
-                    </div>
-                </div>
+                <p class="text-[11px] text-slate-500">PIC: <b id="picNameDisplay" class="text-slate-800">-</b></p>
             </div>
-
-            <!-- Live Progress Bar Ringkas -->
-            <div class="mt-3 bg-white/15 backdrop-blur-sm rounded-xl px-3 py-2 border border-white/20">
-                <div class="flex justify-between items-center text-[11px] mb-1">
-                    <span class="font-medium text-cyan-50">Progress Terpenuhi Hari Ini <span id="connStatus" class="ml-1 px-1.5 py-0.2 rounded bg-emerald-400/30 text-white font-bold">● Online</span></span>
-                    <span class="font-extrabold text-white" id="progressText">0% (0 / 0)</span>
-                </div>
-                <div class="w-full bg-black/20 h-2 rounded-full overflow-hidden">
-                    <div id="progressBar" class="bg-white h-full transition-all duration-300" style="width: 0%"></div>
-                </div>
-            </div>
+            <button onclick="logoutUser()" class="text-xs font-semibold text-rose-500 hover:text-rose-600 bg-rose-50 px-3 py-1.5 rounded-lg">
+                Keluar
+            </button>
         </div>
     </header>
 
-    <!-- MAIN CONTAINER -->
-    <main class="flex-1 px-3 py-4 max-w-3xl w-full mx-auto space-y-4">
+    <main class="max-w-lg mx-auto p-3.5 space-y-4">
 
-        <!-- Alert Feedback Hasil Scan / Simpan Batch -->
-        <div id="scanFeedback" class="hidden rounded-2xl p-3.5 border text-center shadow-sm transition-all">
-            <div id="feedbackBadge" class="text-sm font-extrabold tracking-wide"></div>
-            <div id="feedbackDetail" class="text-xs mt-0.5 opacity-90"></div>
-        </div>
-
-        <!-- Kamera Scanner Box (Untuk Scan Utama maupun Edit Resi) -->
-        <div id="cameraContainer" class="hidden bg-slate-900 rounded-2xl overflow-hidden border-2 border-cyan-500 shadow-lg">
-            <div class="bg-slate-800 text-white px-3 py-2 flex justify-between items-center text-xs">
-                <span id="cameraModeLabel" class="font-bold text-cyan-300">📷 Kamera Scan Resi Antrean</span>
-                <button type="button" onclick="stopCamera()" class="bg-rose-500 text-white px-2.5 py-0.5 rounded-lg font-bold">Tutup ✕</button>
-            </div>
-            <div id="reader" class="w-full"></div>
-        </div>
-
-        <!-- GRID 2 KOLOM UTAMA (KIRI: 1 & 2, KANAN: 3 ANTREAN) -->
-        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 grid grid-cols-1 md:grid-cols-2 gap-5">
-
-            <!-- KOLOM KIRI: 1. ATUR BATCH & 2. KUMPULKAN RESI -->
-            <div class="space-y-4">
-                <!-- Step 1: Atur Batch -->
-                <div class="space-y-2.5">
-                    <div class="flex items-center gap-2">
-                        <span class="w-6 h-6 rounded-md bg-cyan-500/15 text-cyan-700 font-extrabold text-xs flex items-center justify-center">1</span>
-                        <h2 class="font-extrabold text-cyan-700 text-base">Atur Batch</h2>
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-600 mb-1">Pilih Ekspedisi</label>
-                        <select id="batchEkspedisi" class="w-full bg-white border-2 border-cyan-500/70 rounded-xl px-3 py-2.5 text-sm font-medium focus:outline-none focus:border-cyan-600">
-                            <option value="">-- Pilih Ekspedisi --</option>
-                            <option value="JNT">JNT</option>
-                            <option value="SPX">SPX (Shopee Express)</option>
-                            <option value="NINJA">NINJA</option>
-                            <option value="JNE">JNE</option>
-                            <option value="SICEPAT">SICEPAT</option>
-                            <option value="ANTERAJA">ANTERAJA</option>
-                            <option value="INSTAN & SAMEDAY">INSTAN & SAMEDAY</option>
-                        </select>
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-600 mb-1">Pilih CV / PT <span class="text-slate-400 font-normal">(Opsional / Bisa Kosong)</span></label>
-                        <select id="batchCvPt" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-cyan-500">
-                            <option value="">-- Kosong / Tanpa CV-PT --</option>
-                        </select>
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-600 mb-1">Pilih SKU Fast Moving</label>
-                        <select id="batchSkuSelect" onchange="onSelectFastSku()" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-cyan-500">
-                            <option value="">-- Ketik Manual / Pilih SKU --</option>
-                        </select>
-                    </div>
-
-                    <div>
-                        <label class="block text-xs font-semibold text-slate-600 mb-1">Atau Ketik SKU Manual</label>
-                        <input type="text" id="batchSkuManual" autocomplete="off" placeholder="Contoh: GKB1 atau XYZT1XYZB2"
-                            class="w-full bg-slate-100 border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-mono uppercase focus:bg-white focus:outline-none focus:border-cyan-500">
-                    </div>
-                </div>
-
-                <!-- Step 2: Kumpulkan Resi -->
-                <div class="space-y-2 pt-1 border-t border-slate-100">
-                    <div class="flex items-center gap-2">
-                        <span class="w-6 h-6 rounded-md bg-cyan-500/15 text-cyan-700 font-extrabold text-xs flex items-center justify-center">2</span>
-                        <h2 class="font-extrabold text-cyan-700 text-base">Kumpulkan Resi</h2>
-                    </div>
-
-                    <label class="block text-xs font-semibold text-slate-600">Scan Resi (Masuk ke Antrean)</label>
-                    <div class="flex items-center gap-2">
-                        <input type="text" id="inputAwbQueue" autocomplete="off" placeholder="Ketik atau Scan..."
-                            class="flex-1 bg-white border-2 border-dashed border-cyan-400 rounded-xl px-3 py-2.5 text-sm font-mono uppercase text-center focus:outline-none focus:border-solid focus:border-cyan-600">
-                        <button type="button" onclick="openCameraFor('QUEUE')" title="Scan Resi dengan Kamera"
-                            class="bg-cyan-500 hover:bg-cyan-600 active:scale-95 text-white p-3 rounded-xl shadow transition">
-                            📷
-                        </button>
-                    </div>
-                    <p class="text-[11px] text-slate-400">Tekan <b>Enter</b> atau scan barcode untuk memasukkan resi ke daftar antrean.</p>
-                </div>
-            </div>
-
-            <!-- KOLOM KANAN: 3. DAFTAR ANTRIAN RESI -->
-            <div class="flex flex-col justify-between space-y-3">
-                <div>
-                    <div class="flex items-center justify-between mb-2">
-                        <div class="flex items-center gap-2">
-                            <span class="w-6 h-6 rounded-md bg-emerald-500/15 text-emerald-700 font-extrabold text-xs flex items-center justify-center">3</span>
-                            <h2 class="font-extrabold text-emerald-700 text-base">Daftar Antrian Resi ( <span id="queueCountLabel">0</span> )</h2>
-                        </div>
-                    </div>
-
-                    <div id="queueListBox" class="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 min-h-[230px] max-h-[300px] overflow-y-auto space-y-2">
-                        <p class="text-slate-400 italic text-xs text-center py-20">Belum ada resi diantrikan.</p>
-                    </div>
-                </div>
-
-                <div class="space-y-2 pt-1">
-                    <button type="button" onclick="submitQueueBatch()" id="btnSubmitBatch"
-                        class="w-full bg-cyan-500 hover:bg-cyan-600 active:scale-[0.99] text-white font-bold py-3 rounded-xl text-sm shadow-md transition flex items-center justify-center gap-2">
-                        <span>📤</span> <span>Simpan & Validasi Semua</span>
-                    </button>
-                    <button type="button" onclick="resetQueueBatch()"
-                        class="w-full bg-slate-200/80 hover:bg-slate-300/80 text-slate-700 font-bold py-2.5 rounded-xl text-xs transition">
-                        Reset Batch
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Antrian Offline Warning -->
-        <div id="offlineQueueBox" class="hidden bg-amber-100 border border-amber-300 rounded-2xl p-3 flex justify-between items-center">
-            <span class="text-xs text-amber-900"><b id="offlineCount">0</b> scan tersimpan offline (menunggu sinyal)</span>
-            <button onclick="syncOfflineQueue()" class="text-xs bg-amber-500 text-white font-bold px-3 py-1.5 rounded-lg">Sync Sekarang</button>
-        </div>
-
-        <!-- RIWAYAT SCAN TERAKHIR HARI INI (DENGAN TOGGLE IKON MATA AUTO-HIDE EDIT) -->
-        <div class="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4">
-            <div class="flex justify-between items-center mb-3">
-                <div>
-                    <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-600">Scan Terakhir Anda Hari Ini</h2>
-                    <p class="text-[11px] text-slate-400">Klik ikon mata untuk menampilkan/menyembunyikan tombol edit.</p>
-                </div>
-                <button type="button" onclick="toggleEditVisibility()" id="btnToggleEye" title="Tampilkan / Sembunyikan Tombol Edit"
-                    class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200">
-                    <span id="eyeIcon">👁️‍🗨️</span>
-                    <span id="eyeLabel">Mode Bersih</span>
+        <!-- BAGIAN 1: AREA SCANNER & ANTREAN BATCH -->
+        <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+            <!-- Pilihan Ekspedisi Aktif & Toggle Kamera -->
+            <div class="flex gap-2">
+                <select id="activeCourierSelect" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 focus:outline-none focus:border-teal-500">
+                    <option value="AUTO">Ekspedisi: AUTO (Dari Inputan)</option>
+                    <option value="JNT">JNT</option>
+                    <option value="SPX">SPX EXPRESS</option>
+                    <option value="NINJA">NINJA</option>
+                    <option value="JNE">JNE</option>
+                    <option value="SICEPAT">SICEPAT</option>
+                    <option value="ANTERAJA">ANTERAJA</option>
+                    <option value="GOTO LOG">GOTO LOG</option>
+                    <option value="INSTAN & SAMEDAY">INSTAN & SAMEDAY</option>
+                </select>
+                <button type="button" onclick="toggleCameraScanner()" id="btnToggleCam"
+                    class="bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5">
+                    📷 Kamera
                 </button>
             </div>
 
-            <div id="recentScansList" class="space-y-2 max-h-80 overflow-y-auto text-xs">
-                <p class="text-slate-400 text-center py-6">Belum ada paket di-scan hari ini.</p>
-            </div>
-        </div>
-    </main>
-
-    <!-- MODAL PENGATURAN DEFAULT CV / PT -->
-    <div id="settingsModal" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4">
-        <div class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4">
-            <div class="flex justify-between items-center border-b border-slate-100 pb-2">
-                <h3 class="font-extrabold text-base text-slate-800">⚙️ Pengaturan Scanner</h3>
-                <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+            <!-- Container Kamera Barcode -->
+            <div id="cameraWrapper" class="hidden rounded-xl overflow-hidden border border-slate-300 bg-black">
+                <div id="qrReader" class="w-full"></div>
             </div>
 
-            <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Default CV / PT Saat Buka Halaman</label>
-                <p class="text-[11px] text-slate-400 mb-2">Pilih kosong jika ingin selalu memilih manual atau membiarkannya kosong.</p>
-                <select id="settingDefaultCvSelect" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold">
-                    <option value="">-- Kosong (Default) --</option>
+            <!-- Input Barcode / Resi & SKU -->
+            <div class="space-y-2">
+                <div class="flex gap-2">
+                    <input type="text" id="scanAwbInput" placeholder="Scan / Ketik No. Resi..." autocomplete="off"
+                        class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold uppercase focus:outline-none focus:border-teal-500">
+                    <input type="text" id="scanSkuInput" placeholder="SKU (Misal: HS1)" autocomplete="off"
+                        class="w-32 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-mono font-bold uppercase focus:outline-none focus:border-teal-500">
+                </div>
+                <button type="button" onclick="addCurrentScanToQueue()"
+                    class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 rounded-xl text-xs transition">
+                    + Tambah ke Antrean (<span id="queueCountBadge">0</span>)
+                </button>
+            </div>
+
+            <!-- Daftar Antrean Sementara Sebelum Dikirim -->
+            <div id="queueListBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-2.5 max-h-44 overflow-y-auto space-y-1.5"></div>
+
+            <!-- Tombol Utama: Simpan & Validasi Semua + Reset Batch -->
+            <div class="space-y-2 pt-1">
+                <button type="button" onclick="submitAndValidateBatch()" id="btnSubmitBatch"
+                    class="w-full bg-teal-600 hover:bg-teal-500 active:scale-[0.99] text-white font-extrabold py-3.5 rounded-xl text-sm shadow-md flex items-center justify-center gap-2 transition">
+                    <span>💾</span>
+                    <span>Simpan & Validasi Semua</span>
+                </button>
+                <button type="button" onclick="resetScanQueue()"
+                    class="w-full bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold py-3 rounded-xl text-sm transition">
+                    Reset Batch
+                </button>
+            </div>
+        </section>
+
+        <!-- BAGIAN 2: HASIL SCAN, FILTER, 4 KOTAK STATISTIK + KOTAK SESI DINAMIS -->
+        <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3.5">
+            <h2 class="text-center font-extrabold text-base text-slate-800">Hasil Scan:</h2>
+
+            <!-- Dropdown Filter PIC & Ekspedisi -->
+            <div class="space-y-2">
+                <select id="filterPicSelect" onchange="renderScanHistory()"
+                    class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-700 focus:outline-none focus:border-teal-500">
+                    <option value="MY">My Scan</option>
+                    <option value="ALL">Semua PIC</option>
+                </select>
+
+                <select id="filterCourierSelect" onchange="renderScanHistory()"
+                    class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-700 focus:outline-none focus:border-teal-500">
+                    <option value="ALL">Ekspedisi (Semua)</option>
                 </select>
             </div>
 
-            <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Tambah Opsi CV / PT Manual (Pisahkan Koma)</label>
-                <input type="text" id="settingCustomCvInput" placeholder="Contoh: CV SNM, PT ABC, CV MAJU"
-                    class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs uppercase">
+            <!-- Tombol Bulat Refresh & Download Excel (Sesuai Gambar) -->
+            <div class="flex flex-col items-center gap-2 py-1">
+                <button type="button" onclick="loadUserData()" title="Refresh Data"
+                    class="w-10 h-10 rounded-full bg-blue-500 hover:bg-blue-600 text-white shadow flex items-center justify-center active:rotate-180 transition duration-300">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                </button>
+                <button type="button" onclick="exportUserScanExcel()" title="Unduh Excel Hasil Scan"
+                    class="w-10 h-10 rounded-full bg-emerald-400 hover:bg-emerald-500 text-white shadow flex items-center justify-center transition">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                </button>
             </div>
 
-            <div class="flex gap-2 pt-1">
-                <button onclick="closeSettingsModal()" class="flex-1 bg-slate-100 text-slate-700 font-bold py-2 rounded-xl text-xs">Batal</button>
-                <button onclick="saveScannerSettings()" class="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-2 rounded-xl text-xs">Simpan Pengaturan</button>
-            </div>
-        </div>
-    </div>
+            <!-- 4 KOTAK STATISTIK UTAMA (TOTAL, BENAR, SALAH, BLM INPUT) -->
+            <div class="grid grid-cols-2 gap-2.5">
+                <!-- Kotak 1: TOTAL -->
+                <button type="button" onclick="setStatusCardFilter('ALL')" id="cardStatTotal"
+                    class="bg-indigo-50/90 hover:bg-indigo-100 border border-indigo-100 rounded-xl py-3.5 px-3 flex items-center justify-center gap-2 transition">
+                    <span class="text-xs font-extrabold text-indigo-800 tracking-wide">TOTAL</span>
+                    <span id="statTotalCount" class="text-base font-black text-indigo-900">0</span>
+                </button>
 
-    <!-- MODAL EDIT RESI & SKU TERKIRIM (DENGAN KAMERA SCAN RESI) -->
-    <div id="editScanModal" class="hidden fixed inset-0 bg-slate-900/75 z-50 flex items-center justify-center p-4">
-        <div class="bg-white rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4">
-            <div class="flex justify-between items-center border-b border-slate-100 pb-2">
-                <h3 class="font-extrabold text-base text-slate-800">✏️ Edit Resi / SKU Terkirim</h3>
-                <button onclick="closeEditScanModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+                <!-- Kotak 2: BENAR -->
+                <button type="button" onclick="setStatusCardFilter('BENAR')" id="cardStatBenar"
+                    class="bg-emerald-50/90 hover:bg-emerald-100 border border-emerald-100 rounded-xl py-3.5 px-3 flex items-center justify-center gap-2 transition">
+                    <span class="text-xs font-extrabold text-emerald-800 tracking-wide">BENAR</span>
+                    <span id="statBenarCount" class="text-base font-black text-emerald-900">0</span>
+                </button>
+
+                <!-- Kotak 3: SALAH (Klik -> Auto-Scroll ke Baris Salah + Info Urutan Tumpukan) -->
+                <button type="button" onclick="handleSalahCardClick()" id="cardStatSalah"
+                    class="bg-rose-50/95 hover:bg-rose-100 border border-rose-200 rounded-xl py-3.5 px-3 flex items-center justify-center gap-2 transition relative">
+                    <span class="text-xs font-extrabold text-rose-800 tracking-wide">SALAH</span>
+                    <span id="statSalahCount" class="text-base font-black text-rose-700">0</span>
+                </button>
+
+                <!-- Kotak 4: BLM INPUT -->
+                <button type="button" onclick="setStatusCardFilter('KIRIM_DULUAN')" id="cardStatBlmInput"
+                    class="bg-amber-50/95 hover:bg-amber-100 border border-amber-200 rounded-xl py-3.5 px-3 flex items-center justify-center gap-2 transition">
+                    <span class="text-xs font-extrabold text-amber-800 tracking-wide">BLM INPUT</span>
+                    <span id="statBlmInputCount" class="text-base font-black text-amber-900">0</span>
+                </button>
             </div>
 
-            <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-[11px] text-slate-600 space-y-0.5">
-                <div>Ekspedisi: <b id="editScanEkspLabel">-</b> | CV/PT: <b id="editScanCvLabel">-</b></div>
-                <div>PIC Scan: <b id="editScanPicLabel">-</b></div>
-            </div>
+            <!-- KOTAK KE-5 DINAMIS: SESI TERAKHIR DIKIRIM (Hanya muncul setelah klik Simpan & Validasi Semua, hilang saat refresh) -->
+            <div id="latestSessionBox" class="hidden rounded-xl border-2 border-sky-300 bg-sky-50/90 p-3 space-y-2 transition-all">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span class="bg-sky-600 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase">Sesi Baru Terkirim</span>
+                        <span id="sessionTotalLabel" class="text-xs font-extrabold text-sky-950">0 Paket</span>
+                    </div>
+                    <span id="sessionStatusBadge" class="text-xs font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">Semua Benar</span>
+                </div>
 
-            <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">Nomor Resi (AWB) — Bisa Scan Ulang Kamera</label>
-                <div class="flex gap-2">
-                    <input type="text" id="editScanAwbInput" class="flex-1 bg-white border-2 border-cyan-400 rounded-xl px-3 py-2 text-sm font-mono uppercase focus:outline-none">
-                    <button type="button" onclick="openCameraFor('EDIT_RESI')" title="Scan Ulang Resi Pakai Kamera"
-                        class="bg-cyan-500 hover:bg-cyan-600 text-white px-3 py-2 rounded-xl shadow">
-                        📷
-                    </button>
+                <!-- Banner Petunjuk Posisi Fisik Paket Salah dalam Sesi Ini -->
+                <div id="sessionErrorPositionBox" class="hidden bg-rose-100/90 border border-rose-300 rounded-lg p-2.5 text-xs text-rose-950 space-y-1.5">
+                    <div class="font-extrabold text-rose-800 flex items-center gap-1">
+                        <span>⚠️ Ditemukan Paket SALAH di Sesi Ini!</span>
+                    </div>
+                    <div id="sessionErrorDetailList" class="space-y-1.5"></div>
                 </div>
             </div>
 
-            <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">SKU & Qty (Format Huruf+Angka)</label>
-                <input type="text" id="editScanSkuInput" placeholder="Contoh: GKB1"
-                    class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-mono uppercase focus:outline-none focus:border-cyan-500">
+            <!-- TABEL HASIL SCAN -->
+            <div id="scanTableContainer" class="border border-slate-200 rounded-xl overflow-hidden">
+                <table class="w-full text-left text-xs border-collapse">
+                    <thead class="bg-slate-100 text-slate-600 uppercase text-[10px] font-extrabold border-b border-slate-200">
+                        <tr>
+                            <th class="py-2.5 px-2">EKSPEDISI</th>
+                            <th class="py-2.5 px-2">RESI</th>
+                            <th class="py-2.5 px-2">SKU</th>
+                            <th class="py-2.5 px-2 text-center">STATUS</th>
+                            <th class="py-2.5 px-2 text-right">PIC</th>
+                        </tr>
+                    </thead>
+                    <tbody id="scanHistoryTableBody" class="divide-y divide-slate-200 bg-white"></tbody>
+                </table>
             </div>
+        </section>
 
-            <div class="flex gap-2 pt-1">
-                <button onclick="closeEditScanModal()" class="flex-1 bg-slate-100 text-slate-700 font-bold py-2.5 rounded-xl text-xs">Batal</button>
-                <button onclick="saveEditedScan()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 rounded-xl text-xs">Simpan Perubahan</button>
-            </div>
-        </div>
-    </div>
+    </main>
 
     <script src="config.js"></script>
     <script>
         let currentUser = null;
-        let currentPic = 'PIC';
-        let todayStr = getTodayStr();
-        let todayOrdersMap = {};
-        let recentScansCache = [];
-        let scanQueue = []; // Daftar antrean sebelum dikirim batch
+        let currentUsername = 'user';
+        let todayDate = getTodayStr();
 
-        let html5QrcodeScanner = null;
-        let isCameraOn = false;
-        let cameraTargetMode = 'QUEUE'; // 'QUEUE' atau 'EDIT_RESI'
-        let showEditButtons = false; // Auto-hide default (klik ikon mata untuk munculkan)
-        let editingScanRecord = null;
+        let ordersMapByAwb = {};
+        let allTodayScans = [];
+        let scanQueue = []; // Antrean sebelum dikirim: [{ awb, sku, ekspedisi }]
+        let activeStatusFilter = 'ALL'; // ALL, BENAR, SALAH, KIRIM_DULUAN
+        let html5QrScanner = null;
+        let isCameraRunning = false;
 
-        // Audio Beep Synthesizer
-        function playTone(type) {
-            try {
-                const ctx = new (window.AudioContext || window.webkitAudioContext)();
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                if (type === 'success') {
-                    osc.frequency.value = 880;
-                    osc.type = 'sine';
-                    gain.gain.setValueAtTime(0.2, ctx.currentTime);
-                    osc.start();
-                    osc.stop(ctx.currentTime + 0.14);
-                } else if (type === 'queue') {
-                    osc.frequency.value = 660;
-                    osc.type = 'sine';
-                    gain.gain.setValueAtTime(0.15, ctx.currentTime);
-                    osc.start();
-                    osc.stop(ctx.currentTime + 0.09);
-                } else {
-                    osc.frequency.value = 220;
-                    osc.type = 'sawtooth';
-                    gain.gain.setValueAtTime(0.3, ctx.currentTime);
-                    osc.start();
-                    osc.stop(ctx.currentTime + 0.4);
-                }
-            } catch (e) {}
-        }
+        // State memori sementara (Hilang otomatis saat halaman di-refresh!)
+        let lastSubmittedSession = null;
+        // Struktur lastSubmittedSession:
+        // {
+        //   total: 10,
+        //   items: [ { awb, sku, ekspedisi, orderFromFirst: 1, orderFromLast: 10, status, correctSku } ]
+        // }
 
-        async function initApp() {
-            document.getElementById('sessionDateLabel').textContent = todayStr;
+        async function initUserApp() {
+            document.getElementById('headerDateBadge').textContent = todayDate;
             const { data: { session } } = await db.auth.getSession();
             if (session) {
-                await handleLoggedIn(session.user);
+                await onUserLoggedIn(session.user);
             }
         }
 
         document.getElementById('loginForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const email = document.getElementById('loginEmail').value.trim();
-            const password = document.getElementById('loginPass').value;
+            const password = document.getElementById('loginPassword').value;
             const { data, error } = await db.auth.signInWithPassword({ email, password });
             if (error) {
                 const errEl = document.getElementById('loginError');
                 errEl.textContent = error.message;
                 errEl.classList.remove('hidden');
             } else {
-                await handleLoggedIn(data.user);
+                await onUserLoggedIn(data.user);
             }
         });
 
-        async function handleLoggedIn(user) {
+        async function onUserLoggedIn(user) {
             currentUser = user;
             const { data: profile } = await db.from('profiles').select('username').eq('id', user.id).single();
-            currentPic = profile ? profile.username : user.email.split('@')[0];
-            document.getElementById('picNameLabel').textContent = currentPic;
-            document.getElementById('loginBox').classList.add('hidden');
+            currentUsername = profile ? profile.username : (user.email ? user.email.split('@')[0] : 'pic');
 
-            await refreshTodayData();
-            applySavedCvDefault();
-            setupRealtime();
-            syncOfflineQueue();
-            document.getElementById('inputAwbQueue').focus();
+            document.getElementById('picNameDisplay').textContent = currentUsername;
+            const myOption = document.querySelector('#filterPicSelect option[value="MY"]');
+            if (myOption) myOption.textContent = `My Scan (${currentUsername})`;
+
+            document.getElementById('loginBox').classList.add('hidden');
+            await loadUserData();
+            setupUserRealtime();
+            document.getElementById('scanAwbInput').focus();
         }
 
         async function logoutUser() {
@@ -363,623 +285,472 @@
             location.reload();
         }
 
-        // Muat Data Order Hari Ini, Daftar SKU Fast Moving, Daftar CV/PT, & Riwayat Scan
-        async function refreshTodayData() {
-            todayStr = getTodayStr();
-            document.getElementById('sessionDateLabel').textContent = todayStr;
-
-            const [ordersRes, scansRes, mapRes] = await Promise.all([
-                db.from('orders').select('*').eq('session_date', todayStr).neq('fulfillment_status', 'CARRY_OVER'),
-                db.from('scans').select('*').eq('scan_date', todayStr).order('created_at', { ascending: false }).limit(50),
-                db.from('sku_mappings').select('preview_label').order('preview_label', { ascending: true })
-            ]);
-
-            const orders = ordersRes.data || [];
-            todayOrdersMap = {};
-            let totalActive = 0;
-            let totalFulfilled = 0;
-
-            const cvSet = new Set();
-            const fastSkuCounts = {};
-
-            orders.forEach(o => {
-                todayOrdersMap[o.awb] = o;
-                totalActive++;
-                if (o.fulfillment_status === 'TERPENUHI') totalFulfilled++;
-                if (o.cv_pt && o.cv_pt !== 'UMUM') cvSet.add(o.cv_pt);
-                if (o.converted_sku) {
-                    fastSkuCounts[o.converted_sku] = (fastSkuCounts[o.converted_sku] || 0) + 1;
-                }
-            });
-
-            // Gabungkan CV/PT dari pengaturan custom localStorage
-            const customCvs = JSON.parse(localStorage.getItem('wms_custom_cvs') || '[]');
-            customCvs.forEach(c => { if (c) cvSet.add(c); });
-
-            populateCvDropdowns(Array.from(cvSet).sort());
-            populateFastSkuDropdown(fastSkuCounts, mapRes.data || []);
-
-            const pct = totalActive > 0 ? Math.round((totalFulfilled / totalActive) * 100) : 0;
-            document.getElementById('progressText').textContent = `${pct}% (${totalFulfilled} / ${totalActive})`;
-            document.getElementById('progressBar').style.width = `${pct}%`;
-
-            recentScansCache = scansRes.data || [];
-            renderRecentScans();
-        }
-
-        function populateCvDropdowns(cvList) {
-            const batchSel = document.getElementById('batchCvPt');
-            const settingSel = document.getElementById('settingDefaultCvSelect');
-            const prevBatchVal = batchSel.value;
-
-            const optionsHtml = `<option value="">-- Kosong / Tanpa CV-PT --</option>` +
-                cvList.map(cv => `<option value="${cv}">${cv}</option>`).join('');
-
-            batchSel.innerHTML = optionsHtml;
-            settingSel.innerHTML = `<option value="">-- Kosong (Default) --</option>` +
-                cvList.map(cv => `<option value="${cv}">${cv}</option>`).join('');
-
-            if (prevBatchVal && cvList.includes(prevBatchVal)) {
-                batchSel.value = prevBatchVal;
-            }
-        }
-
-        function applySavedCvDefault() {
-            const savedDefault = localStorage.getItem('wms_default_cv') || '';
-            const batchSel = document.getElementById('batchCvPt');
-            if (savedDefault) {
-                // Tambahkan opsi jika belum ada
-                const exists = Array.from(batchSel.options).some(opt => opt.value === savedDefault);
-                if (!exists) {
-                    const opt = document.createElement('option');
-                    opt.value = savedDefault;
-                    opt.textContent = savedDefault;
-                    batchSel.appendChild(opt);
-                }
-                batchSel.value = savedDefault;
-            } else {
-                batchSel.value = '';
-            }
-        }
-
-        function populateFastSkuDropdown(fastSkuCounts, mappings) {
-            const sel = document.getElementById('batchSkuSelect');
-            const prevVal = sel.value;
-
-            const sortedFast = Object.entries(fastSkuCounts)
-                .sort((a, b) => b[1] - a[1])
-                .map(([sku, cnt]) => ({ sku, label: `${sku} (${cnt} paket hari ini)` }));
-
-            const seen = new Set(sortedFast.map(x => x.sku));
-            mappings.forEach(m => {
-                if (m.preview_label && !seen.has(m.preview_label)) {
-                    seen.add(m.preview_label);
-                    sortedFast.push({ sku: m.preview_label, label: m.preview_label });
-                }
-            });
-
-            sel.innerHTML = `<option value="">-- Ketik Manual / Pilih SKU --</option>` +
-                sortedFast.map(item => `<option value="${item.sku}">${item.label}</option>`).join('');
-
-            if (prevVal) sel.value = prevVal;
-        }
-
-        function onSelectFastSku() {
-            const val = document.getElementById('batchSkuSelect').value;
-            if (val) {
-                document.getElementById('batchSkuManual').value = val;
-            }
-        }
-
         // =====================================================================
-        // SISTEM ANTREAN RESI BATCH
+        // SCANNER & ANTREAN BATCH
         // =====================================================================
-        document.getElementById('inputAwbQueue').addEventListener('keydown', (e) => {
+        document.getElementById('scanAwbInput').addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
                 e.preventDefault();
-                addResiToQueue();
+                const awb = e.target.value.trim().toUpperCase();
+                if (!awb) return;
+                // Jika order sudah ada di database dan SKU kosong, bisa langsung isi otomatis atau pindah ke input SKU
+                if (ordersMapByAwb[awb] && !document.getElementById('scanSkuInput').value.trim()) {
+                    document.getElementById('scanSkuInput').focus();
+                } else {
+                    addCurrentScanToQueue();
+                }
             }
         });
 
-        function addResiToQueue(scannedTextOverride = null) {
-            const awbInput = document.getElementById('inputAwbQueue');
-            const rawVal = scannedTextOverride !== null ? scannedTextOverride : awbInput.value;
-            const awb = rawVal.trim().toUpperCase().replace(/\s+/g, '');
+        document.getElementById('scanSkuInput').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                addCurrentScanToQueue();
+            }
+        });
 
-            if (!awb) return;
+        function addCurrentScanToQueue() {
+            const awbInput = document.getElementById('scanAwbInput');
+            const skuInput = document.getElementById('scanSkuInput');
+            const awb = awbInput.value.trim().toUpperCase();
+            let sku = skuInput.value.trim().toUpperCase();
 
-            const ekspedisi = document.getElementById('batchEkspedisi').value.trim().toUpperCase();
-            const cvPt = document.getElementById('batchCvPt').value.trim().toUpperCase();
-            const skuRaw = document.getElementById('batchSkuManual').value.trim().toUpperCase().replace(/\s+/g, '');
-
-            if (!ekspedisi) {
-                showFeedback('error', 'PILIH EKSPEDISI DULU', 'Tentukan Ekspedisi di Langkah 1 sebelum memasukkan resi.');
-                playTone('error');
-                awbInput.value = '';
+            if (!awb) {
+                awbInput.focus();
                 return;
             }
 
-            if (!skuRaw) {
-                showFeedback('error', 'ISI SKU DULU', 'Pilih atau ketik SKU di Langkah 1 sebelum scan resi.');
-                playTone('error');
-                awbInput.value = '';
-                return;
-            }
-
-            const parsedItems = parsePureSkuString(skuRaw);
-            if (parsedItems.length === 0) {
-                showFeedback('error', 'FORMAT SKU SALAH', 'Gunakan format Huruf+Angka, contoh: GKB1 atau XYZT1XYZB2');
-                playTone('error');
-                awbInput.value = '';
-                return;
+            // Jika user tidak mengetik SKU dan resi ada di target inputan, ambil dari target atau wajib isi
+            if (!sku) {
+                if (ordersMapByAwb[awb]) {
+                    sku = ordersMapByAwb[awb].converted_sku;
+                } else {
+                    alert('Resi belum ada di inputan hari ini. Harap isi kode SKU fisik (misal: HS1)!');
+                    skuInput.focus();
+                    return;
+                }
             }
 
             // Cek duplikat di antrean saat ini
-            if (scanQueue.some(item => item.awb === awb)) {
-                showFeedback('error', 'RESI SUDAH DI ANTREAN', `Resi ${awb} sudah masuk daftar antrean!`);
-                playTone('error');
-                awbInput.value = '';
-                return;
-            }
+            const existingIdx = scanQueue.findIndex(item => item.awb === awb);
+            const selectedEksp = document.getElementById('activeCourierSelect').value;
+            const resolvedEksp = selectedEksp !== 'AUTO'
+                ? selectedEksp
+                : (ordersMapByAwb[awb] ? ordersMapByAwb[awb].ekspedisi : 'UMUM');
 
-            // Cek duplikat yang sudah tersimpan di database hari ini
-            if (recentScansCache.some(s => s.awb === awb)) {
-                showFeedback('error', '⚠️ DOUBLE SCAN!', `Resi ${awb} sudah pernah disimpan hari ini!`);
-                playTone('error');
-                awbInput.value = '';
-                return;
+            if (existingIdx >= 0) {
+                scanQueue[existingIdx] = { awb, sku, ekspedisi: resolvedEksp };
+            } else {
+                // Urutan scan kronologis: index 0 = pertama di-scan, index terakhir = terakhir di-scan
+                scanQueue.push({ awb, sku, ekspedisi: resolvedEksp });
             }
-
-            scanQueue.unshift({
-                awb,
-                ekspedisi,
-                cv_pt: cvPt, // Bisa string kosong '' sesuai pengaturan
-                scanned_sku: skuRaw,
-                parsed_items: parsedItems,
-                canonical_key: buildCanonicalKey(parsedItems)
-            });
 
             awbInput.value = '';
+            skuInput.value = '';
             awbInput.focus();
-            playTone('queue');
             renderQueueList();
         }
 
-        function removeQueueItem(index) {
-            scanQueue.splice(index, 1);
+        function removeQueueItem(idx) {
+            scanQueue.splice(idx, 1);
             renderQueueList();
         }
 
-        function resetQueueBatch() {
-            if (scanQueue.length > 0 && !confirm(`Kosongkan ${scanQueue.length} resi di daftar antrean?`)) return;
+        function resetScanQueue() {
+            if (scanQueue.length > 0 && !confirm('Kosongkan semua resi di antrean saat ini?')) return;
             scanQueue = [];
-            document.getElementById('inputAwbQueue').value = '';
             renderQueueList();
+            document.getElementById('scanAwbInput').focus();
         }
 
         function renderQueueList() {
-            document.getElementById('queueCountLabel').textContent = scanQueue.length;
+            document.getElementById('queueCountBadge').textContent = scanQueue.length;
             const box = document.getElementById('queueListBox');
-
             if (scanQueue.length === 0) {
-                box.innerHTML = `<p class="text-slate-400 italic text-xs text-center py-20">Belum ada resi diantrikan.</p>`;
+                box.classList.add('hidden');
+                box.innerHTML = '';
                 return;
             }
 
-            box.innerHTML = scanQueue.map((item, idx) => {
-                const matched = todayOrdersMap[item.awb];
-                const statusHint = !matched
-                    ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 font-bold">Kirim Duluan</span>`
-                    : matched.canonical_key === item.canonical_key
-                    ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold">Cocok</span>`
-                    : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">Beda SKU (${matched.converted_sku})</span>`;
-
-                return `
-                    <div class="bg-white border border-slate-200 rounded-xl p-2.5 flex justify-between items-center shadow-xs">
-                        <div>
-                            <div class="font-mono font-extrabold text-xs text-slate-800">${scanQueue.length - idx}. ${item.awb}</div>
-                            <div class="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1">
-                                <span class="font-mono font-bold text-cyan-700">${item.scanned_sku}</span>
-                                <span>• ${item.ekspedisi}</span>
-                                ${item.cv_pt ? `<span>• ${item.cv_pt}</span>` : ''}
-                                ${statusHint}
-                            </div>
-                        </div>
-                        <button type="button" onclick="removeQueueItem(${idx})" class="text-rose-500 hover:bg-rose-50 p-1.5 rounded-lg text-xs font-bold">✕</button>
+            box.classList.remove('hidden');
+            // Tampilkan terbaru di atas agar mudah dicek user
+            box.innerHTML = scanQueue.map((item, idx) => ({ item, idx })).reverse().map(({ item, idx }) => `
+                <div class="flex items-center justify-between bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs">
+                    <div class="font-mono">
+                        <span class="text-slate-400 mr-1">#${idx + 1}</span>
+                        <b class="text-slate-800">${item.awb}</b>
+                        <span class="text-teal-700 font-bold ml-1.5">${item.sku}</span>
+                        <span class="text-[10px] text-slate-400 ml-1">(${item.eksp})</span>
                     </div>
-                `;
-            }).join('');
+                    <button type="button" onclick="removeQueueItem(${idx})" class="text-rose-500 font-bold px-1.5">✕</button>
+                </div>
+            `).join('');
         }
 
-        // SIMPAN & VALIDASI SEMUA ANTREAN KE SUPABASE
-        async function submitQueueBatch() {
-            if (scanQueue.length === 0) {
-                showFeedback('error', 'ANTREAN KOSONG', 'Masukkan minimal 1 resi ke daftar antrean terlebih dahulu.');
-                playTone('error');
+        async function toggleCameraScanner() {
+            const wrapper = document.getElementById('cameraWrapper');
+            if (isCameraRunning) {
+                if (html5QrScanner) await html5QrScanner.stop();
+                wrapper.classList.add('hidden');
+                isCameraRunning = false;
                 return;
+            }
+
+            wrapper.classList.remove('hidden');
+            html5QrScanner = new Html5Qrcode('qrReader');
+            isCameraRunning = true;
+            await html5QrScanner.start(
+                { facingMode: 'environment' },
+                { fps: 10, qrbox: { width: 250, height: 120 } },
+                (decodedText) => {
+                    const cleanCode = decodedText.trim().toUpperCase();
+                    document.getElementById('scanAwbInput').value = cleanCode;
+                    addCurrentScanToQueue();
+                }
+            );
+        }
+
+        // =====================================================================
+        // SIMPAN & VALIDASI SEMUA + GENERATE SESI DINAMIS
+        // =====================================================================
+        async function submitAndValidateBatch() {
+            // Jika masih ada teks di input resi yang belum ditekan Enter, masukkan dulu ke antrean
+            if (document.getElementById('scanAwbInput').value.trim()) {
+                addCurrentScanToQueue();
+            }
+
+            if (scanQueue.length === 0) {
+                return alert('Antrean scan masih kosong! Silakan scan resi terlebih dahulu.');
             }
 
             const btn = document.getElementById('btnSubmitBatch');
             btn.disabled = true;
-            btn.classList.add('opacity-60');
+            btn.textContent = 'Menyimpan & Memvalidasi...';
 
-            const todayDate = getTodayStr();
-            const payloads = [];
-            let countBenar = 0;
-            let countSalah = 0;
-            let countPreDispatch = 0;
+            try {
+                // Refresh target orders terbaru agar validasi akurat
+                const { data: latestOrders } = await db.from('orders').select('*').eq('session_date', todayDate);
+                ordersMapByAwb = {};
+                (latestOrders || []).forEach(o => { ordersMapByAwb[o.awb] = o; });
 
-            // Proses dari urutan paling awal di-scan
-            const itemsToSave = [...scanQueue].reverse();
+                const totalInSession = scanQueue.length;
+                const sessionTrackedItems = [];
 
-            for (const item of itemsToSave) {
-                const matchedOrder = todayOrdersMap[item.awb];
-                let validationStatus = 'KIRIM_DULUAN';
+                for (let i = 0; i < totalInSession; i++) {
+                    const q = scanQueue[i];
+                    const parsedItems = parseScannedSkuString(q.sku);
+                    const formattedSku = buildConvertedSkuLabel(parsedItems);
+                    const canonicalKey = buildCanonicalKey(parsedItems);
 
-                if (matchedOrder) {
-                    if (matchedOrder.canonical_key === item.canonical_key) {
-                        validationStatus = 'BENAR';
-                        countBenar++;
-                    } else {
-                        validationStatus = 'SALAH';
-                        countSalah++;
+                    const targetOrder = ordersMapByAwb[q.awb];
+                    let validationStatus = 'KIRIM_DULUAN';
+                    let cvPt = null;
+
+                    if (targetOrder) {
+                        cvPt = targetOrder.cv_pt;
+                        validationStatus = (targetOrder.canonical_key === canonicalKey) ? 'BENAR' : 'SALAH';
                     }
-                } else {
-                    countPreDispatch++;
+
+                    // Simpan ke tabel scans (Upsert berdasarkan awb & scan_date)
+                    const { data: existingScan } = await db.from('scans')
+                        .select('id')
+                        .eq('awb', q.awb)
+                        .eq('scan_date', todayDate)
+                        .maybeSingle();
+
+                    const payload = {
+                        scan_date: todayDate,
+                        awb: q.awb,
+                        ekspedisi: q.ekspedisi,
+                        cv_pt: cvPt,
+                        scanned_sku: formattedSku,
+                        parsed_items: parsedItems,
+                        canonical_key: canonicalKey,
+                        validation_status: validationStatus,
+                        pic_id: currentUser.id,
+                        pic_username: currentUsername
+                    };
+
+                    if (existingScan) {
+                        await db.from('scans').update(payload).eq('id', existingScan.id);
+                    } else {
+                        await db.from('scans').insert(payload);
+                    }
+
+                    // Update status fulfillment di tabel orders jika ada targetnya
+                    if (targetOrder) {
+                        const newFulfillment = validationStatus === 'BENAR' ? 'TERPENUHI' : 'CEK_ULANG';
+                        await db.from('orders').update({
+                            fulfillment_status: newFulfillment,
+                            actual_scan_date: todayDate
+                        }).eq('id', targetOrder.id);
+                    }
+
+                    // Hitung posisi urutan fisik dari awal & dari akhir dalam sesi ini
+                    const orderFromFirst = i + 1;                  // Urutan ke-X dari pertama kali di-scan
+                    const orderFromLast = totalInSession - i;        // Urutan ke-Y dari terakhir di-scan
+
+                    sessionTrackedItems.push({
+                        awb: q.awb,
+                        scannedSku: formattedSku,
+                        expectedSku: targetOrder ? targetOrder.converted_sku : null,
+                        ekspedisi: q.ekspedisi,
+                        orderFromFirst,
+                        orderFromLast,
+                        status: validationStatus
+                    });
                 }
 
-                payloads.push({
-                    scan_date: todayDate,
-                    awb: item.awb,
-                    ekspedisi: item.ekspedisi,
-                    cv_pt: item.cv_pt || '',
-                    scanned_sku: item.scanned_sku,
-                    parsed_items: item.parsed_items,
-                    canonical_key: item.canonical_key,
-                    validation_status: validationStatus,
-                    pic_username: currentPic,
-                    order_id: matchedOrder ? matchedOrder.id : null
+                // Simpan sesi ke variabel memori (hilang otomatis jika halaman di-refresh!)
+                lastSubmittedSession = {
+                    total: totalInSession,
+                    items: sessionTrackedItems
+                };
+
+                scanQueue = [];
+                renderQueueList();
+                activeStatusFilter = 'ALL';
+                await loadUserData();
+                renderLatestSessionCard();
+
+            } catch (err) {
+                alert('Terjadi kesalahan saat menyimpan: ' + err.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<span>💾</span><span>Simpan & Validasi Semua</span>';
+            }
+        }
+
+        // =====================================================================
+        // RENDER KOTAK SESI DINAMIS & KETERANGAN URUTAN FISIK
+        // =====================================================================
+        function renderLatestSessionCard() {
+            const box = document.getElementById('latestSessionBox');
+            if (!lastSubmittedSession) {
+                box.classList.add('hidden');
+                return;
+            }
+
+            box.classList.remove('hidden');
+            const total = lastSubmittedSession.total;
+            const wrongItems = lastSubmittedSession.items.filter(it => it.status === 'SALAH');
+
+            document.getElementById('sessionTotalLabel').textContent = `${total} Paket Dikirim`;
+
+            const badge = document.getElementById('sessionStatusBadge');
+            const posBox = document.getElementById('sessionErrorPositionBox');
+            const detailList = document.getElementById('sessionErrorDetailList');
+
+            if (wrongItems.length === 0) {
+                box.className = 'rounded-xl border-2 border-sky-300 bg-sky-50/90 p-3 space-y-2 transition-all';
+                badge.className = 'text-xs font-extrabold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800';
+                badge.textContent = `✓ ${total} Benar`;
+                posBox.classList.add('hidden');
+            } else {
+                box.className = 'rounded-xl border-2 border-rose-400 bg-rose-50/90 p-3 space-y-2 transition-all';
+                badge.className = 'text-xs font-extrabold px-2 py-0.5 rounded-md bg-rose-600 text-white cursor-pointer';
+                badge.textContent = `✕ ${wrongItems.length} Salah (Klik Cek)`;
+                badge.onclick = () => scrollToFirstWrongRow();
+
+                posBox.classList.remove('hidden');
+                detailList.innerHTML = wrongItems.map(w => {
+                    const closerHint = w.orderFromLast <= w.orderFromFirst
+                        ? `Lebih dekat dari <b>TERAKHIR di-scan (urutan ke-${w.orderFromLast})</b>`
+                        : `Lebih dekat dari <b>PERTAMA di-scan (urutan ke-${w.orderFromFirst})</b>`;
+
+                    return `
+                        <div onclick="scrollToSpecificAwb('${w.awb}')" class="bg-white/90 border border-rose-200 rounded-lg p-2 cursor-pointer hover:bg-rose-50">
+                            <div class="font-mono font-bold text-slate-900">
+                                Resi: ${w.awb} <span class="text-rose-600">(Scan: ${w.scannedSku} ≠ Target: ${w.expectedSku})</span>
+                            </div>
+                            <div class="text-[11px] text-slate-700 mt-0.5">
+                                📍 Dalam sesi ini (${total} paket): urutan ke-<b>${w.orderFromFirst}</b> dari <b>pertama di-scan</b>, atau urutan ke-<b>${w.orderFromLast}</b> dari <b>terakhir di-scan</b>.
+                            </div>
+                            <div class="text-[11px] text-teal-800 mt-0.5">💡 ${closerHint}</div>
+                        </div>
+                    `;
+                }).join('');
+            }
+        }
+
+        // =====================================================================
+        // KLIK KOTAK SALAH -> FILTER / SCROLL OTOMATIS KE BAGIAN YANG SALAH
+        // =====================================================================
+        function handleSalahCardClick() {
+            const salahCount = parseInt(document.getElementById('statSalahCount').textContent, 10) || 0;
+            if (salahCount === 0) {
+                setStatusCardFilter('ALL');
+                return;
+            }
+
+            // Pastikan tampilkan semua agar posisi baris langsung terlihat & bisa di-scroll
+            activeStatusFilter = 'ALL';
+            renderScanHistory();
+            scrollToFirstWrongRow();
+        }
+
+        function scrollToFirstWrongRow() {
+            const firstWrongRow = document.querySelector('#scanHistoryTableBody tr[data-status="SALAH"]');
+            if (firstWrongRow) {
+                firstWrongRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                firstWrongRow.classList.remove('highlight-error-row');
+                void firstWrongRow.offsetWidth; // trigger reflow animasi
+                firstWrongRow.classList.add('highlight-error-row');
+            }
+        }
+
+        function scrollToSpecificAwb(awb) {
+            activeStatusFilter = 'ALL';
+            renderScanHistory();
+            const targetRow = document.querySelector(`#scanHistoryTableBody tr[data-awb="${awb}"]`);
+            if (targetRow) {
+                targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                targetRow.classList.remove('highlight-error-row');
+                void targetRow.offsetWidth;
+                targetRow.classList.add('highlight-error-row');
+            }
+        }
+
+        function setStatusCardFilter(status) {
+            activeStatusFilter = (activeStatusFilter === status && status !== 'ALL') ? 'ALL' : status;
+            renderScanHistory();
+        }
+
+        // =====================================================================
+        // LOAD DATA & RENDER TABEL HASIL SCAN
+        // =====================================================================
+        async function loadUserData() {
+            const [ordersRes, scansRes] = await Promise.all([
+                db.from('orders').select('*').eq('session_date', todayDate),
+                db.from('scans').select('*').eq('scan_date', todayDate).order('created_at', { ascending: false })
+            ]);
+
+            ordersMapByAwb = {};
+            (ordersRes.data || []).forEach(o => { ordersMapByAwb[o.awb] = o; });
+            allTodayScans = scansRes.data || [];
+
+            populateCourierFilterDropdown();
+            renderScanHistory();
+        }
+
+        function populateCourierFilterDropdown() {
+            const select = document.getElementById('filterCourierSelect');
+            const currentVal = select.value;
+            const couriers = Array.from(new Set(allTodayScans.map(s => s.ekspedisi).filter(Boolean))).sort();
+
+            select.innerHTML = `<option value="ALL">Ekspedisi (Semua)</option>` +
+                couriers.map(c => `<option value="${c}">${c}</option>`).join('');
+
+            if (couriers.includes(currentVal)) select.value = currentVal;
+        }
+
+        function renderScanHistory() {
+            const picFilter = document.getElementById('filterPicSelect').value;
+            const courierFilter = document.getElementById('filterCourierSelect').value;
+
+            // Filter dasar PIC & Ekspedisi untuk menghitung 4 kotak angka
+            const baseFiltered = allTodayScans.filter(s => {
+                if (picFilter === 'MY' && s.pic_username !== currentUsername) return false;
+                if (courierFilter !== 'ALL' && s.ekspedisi !== courierFilter) return false;
+                return true;
+            });
+
+            const totalCount = baseFiltered.length;
+            const benarCount = baseFiltered.filter(s => s.validation_status === 'BENAR').length;
+            const salahCount = baseFiltered.filter(s => s.validation_status === 'SALAH').length;
+            const blmInputCount = baseFiltered.filter(s => s.validation_status === 'KIRIM_DULUAN').length;
+
+            document.getElementById('statTotalCount').textContent = totalCount;
+            document.getElementById('statBenarCount').textContent = benarCount;
+            document.getElementById('statSalahCount').textContent = salahCount;
+            document.getElementById('statBlmInputCount').textContent = blmInputCount;
+
+            // Peta lookup posisi sesi terakhir (jika masih ada di memori)
+            const sessionPosMap = {};
+            if (lastSubmittedSession) {
+                lastSubmittedSession.items.forEach(it => {
+                    sessionPosMap[it.awb] = it;
                 });
             }
 
-            if (!navigator.onLine) {
-                payloads.forEach(p => saveToOfflineQueue(p));
-                scanQueue = [];
-                renderQueueList();
-                btn.disabled = false;
-                btn.classList.remove('opacity-60');
-                showFeedback('info', `TERSIMPAN OFFLINE (${payloads.length} RESI)`, 'Akan otomatis terkirim saat sinyal kembali online.');
-                playTone('success');
+            // Filter tabel berdasarkan kartu yang diklik (jika ada)
+            const tableRows = baseFiltered.filter(s => {
+                if (activeStatusFilter === 'ALL') return true;
+                return s.validation_status === activeStatusFilter;
+            });
+
+            const tbody = document.getElementById('scanHistoryTableBody');
+            if (tableRows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">Belum ada data scan.</td></tr>`;
                 return;
             }
 
-            const { error: insertErr } = await db.from('scans').insert(payloads);
-            if (insertErr) {
-                btn.disabled = false;
-                btn.classList.remove('opacity-60');
-                showFeedback('error', 'GAGAL SIMPAN BATCH', insertErr.message);
-                playTone('error');
-                return;
-            }
+            tbody.innerHTML = tableRows.map(s => {
+                const isWrong = s.validation_status === 'SALAH';
+                const isBlmInput = s.validation_status === 'KIRIM_DULUAN';
+                const sessionInfo = sessionPosMap[s.awb];
 
-            // Update status tabel orders untuk resi yang cocok dengan order hari ini
-            for (const p of payloads) {
-                if (p.order_id) {
-                    await db.from('orders').update({
-                        fulfillment_status: p.validation_status === 'BENAR' ? 'TERPENUHI' : 'CEK_ULANG',
-                        actual_scan_date: todayDate,
-                        updated_at: new Date().toISOString()
-                    }).eq('id', p.order_id);
+                const rowBg = isWrong ? 'bg-rose-50/90' : 'bg-white';
+                const awbHighlight = isBlmInput
+                    ? `<span class="bg-amber-400/90 text-slate-950 font-extrabold px-1 rounded leading-relaxed">${s.awb}</span>`
+                    : `<span class="font-bold text-slate-800">${s.awb}</span>`;
+
+                const statusHtml = isWrong
+                    ? `<span class="font-extrabold text-rose-600">Salah</span>`
+                    : isBlmInput
+                    ? `<span class="font-extrabold text-amber-600 leading-tight block">Blm<br>Input</span>`
+                    : `<span class="font-extrabold text-emerald-600">Benar</span>`;
+
+                // Keterangan tambahan khusus jika status SALAH dan termasuk dalam sesi terakhir
+                let sessionNoteHtml = '';
+                if (isWrong && sessionInfo) {
+                    sessionNoteHtml = `
+                        <div class="mt-1 text-[10px] font-sans font-bold text-rose-700 bg-rose-100 border border-rose-200 rounded px-1.5 py-0.5">
+                            Sesi ini: ke-${sessionInfo.orderFromFirst} dr awal / ke-${sessionInfo.orderFromLast} dr akhir
+                        </div>
+                    `;
                 }
-            }
-
-            scanQueue = [];
-            renderQueueList();
-            btn.disabled = false;
-            btn.classList.remove('opacity-60');
-
-            const summaryText = `Tersimpan ${payloads.length} Resi: ${countBenar} Benar • ${countSalah} Salah SKU • ${countPreDispatch} Kirim Duluan`;
-            showFeedback(countSalah > 0 ? 'error' : 'success', countSalah > 0 ? '⚠️ BATCH TERSIMPAN (ADA YANG SALAH)' : '✅ SEMUA ANTREAN BERHASIL DISIMPAN', summaryText);
-            playTone(countSalah > 0 ? 'error' : 'success');
-
-            await refreshTodayData();
-            document.getElementById('inputAwbQueue').focus();
-        }
-
-        // =====================================================================
-        // RIWAYAT SCAN TERAKHIR & EDIT AUTO-HIDE (IKON MATA)
-        // =====================================================================
-        function toggleEditVisibility() {
-            showEditButtons = !showEditButtons;
-            const btn = document.getElementById('btnToggleEye');
-            const icon = document.getElementById('eyeIcon');
-            const label = document.getElementById('eyeLabel');
-
-            if (showEditButtons) {
-                btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-amber-100 border-amber-300 text-amber-800';
-                icon.textContent = '👁️';
-                label.textContent = 'Edit Aktif';
-            } else {
-                btn.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200';
-                icon.textContent = '👁️‍🗨️';
-                label.textContent = 'Mode Bersih';
-            }
-            renderRecentScans();
-        }
-
-        function renderRecentScans() {
-            const container = document.getElementById('recentScansList');
-            if (recentScansCache.length === 0) {
-                container.innerHTML = `<p class="text-slate-400 text-center py-6">Belum ada paket di-scan hari ini.</p>`;
-                return;
-            }
-
-            container.innerHTML = recentScansCache.map(s => {
-                const badgeColor = s.validation_status === 'BENAR'
-                    ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
-                    : s.validation_status === 'KIRIM_DULUAN'
-                    ? 'bg-sky-100 text-sky-700 border-sky-200'
-                    : 'bg-rose-100 text-rose-700 border-rose-200';
-
-                const cvTag = s.cv_pt
-                    ? `<span class="px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 font-semibold">${s.cv_pt}</span>`
-                    : `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-400 italic">Tanpa CV/PT</span>`;
-
-                const editBtnHtml = showEditButtons
-                    ? `<button type="button" onclick="openEditScanModal(${s.id})" class="mt-1.5 bg-amber-500 hover:bg-amber-600 text-white font-bold px-2.5 py-1 rounded-lg text-[11px] shadow-xs transition">✏️ Edit Resi/SKU</button>`
-                    : '';
 
                 return `
-                    <div class="bg-slate-50 border border-slate-200/90 rounded-2xl p-3 flex justify-between items-start gap-2">
-                        <div class="space-y-1">
-                            <div class="font-mono font-extrabold text-slate-800 text-sm">${s.awb}</div>
-                            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                <span class="font-mono font-bold text-cyan-700 bg-cyan-50 border border-cyan-200 px-1.5 py-0.5 rounded">${s.scanned_sku}</span>
-                                <span class="font-bold text-slate-600">• ${s.ekspedisi}</span>
-                                ${cvTag}
-                            </div>
-                            <div class="text-[11px] text-slate-500">PIC: <b class="text-slate-700">${s.pic_username || '-'}</b></div>
-                        </div>
-                        <div class="text-right shrink-0 flex flex-col items-end">
-                            <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${badgeColor}">${s.validation_status}</span>
-                            ${editBtnHtml}
-                        </div>
-                    </div>
+                    <tr data-awb="${s.awb}" data-status="${s.validation_status}" class="${rowBg} transition">
+                        <td class="py-3 px-2 font-bold text-slate-600 text-[11px] max-w-[78px] truncate">${s.ekspedisi}</td>
+                        <td class="py-3 px-2 font-mono text-[11px] break-all">
+                            ${awbHighlight}
+                            ${sessionNoteHtml}
+                        </td>
+                        <td class="py-3 px-2 font-mono font-bold text-slate-700 text-[11px]">${s.scanned_sku}</td>
+                        <td class="py-3 px-2 text-center text-[11px]">${statusHtml}</td>
+                        <td class="py-3 px-2 text-right text-slate-500 font-semibold text-[11px]">${s.pic_username}</td>
+                    </tr>
                 `;
             }).join('');
         }
 
-        // MODAL EDIT RESI & SKU (TERMASUK SCAN ULANG RESI VIA KAMERA)
-        function openEditScanModal(scanId) {
-            const rec = recentScansCache.find(x => x.id === scanId);
-            if (!rec) return;
-            editingScanRecord = rec;
-
-            document.getElementById('editScanEkspLabel').textContent = rec.ekspedisi;
-            document.getElementById('editScanCvLabel').textContent = rec.cv_pt || 'Kosong';
-            document.getElementById('editScanPicLabel').textContent = rec.pic_username || '-';
-            document.getElementById('editScanAwbInput').value = rec.awb;
-            document.getElementById('editScanSkuInput').value = rec.scanned_sku;
-
-            document.getElementById('editScanModal').classList.remove('hidden');
+        function exportUserScanExcel() {
+            if (allTodayScans.length === 0) return alert('Belum ada data scan untuk diunduh.');
+            const rows = allTodayScans.map((s, i) => ({
+                No: i + 1,
+                Tanggal: s.scan_date,
+                Ekspedisi: s.ekspedisi,
+                Resi: s.awb,
+                SKU: s.scanned_sku,
+                Status: s.validation_status,
+                PIC: s.pic_username
+            }));
+            const ws = XLSX.utils.json_to_sheet(rows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Scan');
+            XLSX.writeFile(wb, `Hasil_Scan_${currentUsername}_${todayDate}.xlsx`);
         }
 
-        function closeEditScanModal() {
-            if (isCameraOn && cameraTargetMode === 'EDIT_RESI') {
-                stopCamera();
-            }
-            document.getElementById('editScanModal').classList.add('hidden');
-            editingScanRecord = null;
-        }
-
-        async function saveEditedScan() {
-            if (!editingScanRecord) return;
-
-            const newAwb = document.getElementById('editScanAwbInput').value.trim().toUpperCase().replace(/\s+/g, '');
-            const newSkuRaw = document.getElementById('editScanSkuInput').value.trim().toUpperCase().replace(/\s+/g, '');
-
-            if (!newAwb || !newSkuRaw) {
-                return alert('Nomor Resi dan SKU tidak boleh kosong!');
-            }
-
-            const parsedItems = parsePureSkuString(newSkuRaw);
-            if (parsedItems.length === 0) {
-                return alert('Format SKU salah! Gunakan huruf + angka, contoh: GKB1');
-            }
-
-            const newCanonical = buildCanonicalKey(parsedItems);
-            const oldOrderId = editingScanRecord.order_id;
-            const matchedNewOrder = todayOrdersMap[newAwb];
-
-            let newValidationStatus = 'KIRIM_DULUAN';
-            let newOrderId = null;
-
-            if (matchedNewOrder) {
-                newOrderId = matchedNewOrder.id;
-                newValidationStatus = matchedNewOrder.canonical_key === newCanonical ? 'BENAR' : 'SALAH';
-            }
-
-            const { error: updErr } = await db.from('scans').update({
-                awb: newAwb,
-                scanned_sku: newSkuRaw,
-                parsed_items: parsedItems,
-                canonical_key: newCanonical,
-                validation_status: newValidationStatus,
-                order_id: newOrderId
-            }).eq('id', editingScanRecord.id);
-
-            if (updErr) {
-                if (updErr.code === '23505') {
-                    return alert(`Resi ${newAwb} sudah ada di riwayat scan hari ini!`);
-                }
-                return alert('Gagal memperbarui scan: ' + updErr.message);
-            }
-
-            // Jika sebelumnya terhubung ke order lama yang berbeda resi, kembalikan order lama ke BELUM
-            if (oldOrderId && oldOrderId !== newOrderId) {
-                await db.from('orders').update({
-                    fulfillment_status: 'BELUM',
-                    actual_scan_date: null,
-                    updated_at: new Date().toISOString()
-                }).eq('id', oldOrderId);
-            }
-
-            // Update order baru jika cocok
-            if (newOrderId) {
-                await db.from('orders').update({
-                    fulfillment_status: newValidationStatus === 'BENAR' ? 'TERPENUHI' : 'CEK_ULANG',
-                    actual_scan_date: getTodayStr(),
-                    updated_at: new Date().toISOString()
-                }).eq('id', newOrderId);
-            }
-
-            closeEditScanModal();
-            showFeedback('success', '✅ DATA SCAN DIPERBARUI', `${newAwb} (${newSkuRaw}) berhasil dikoreksi.`);
-            playTone('success');
-            await refreshTodayData();
-        }
-
-        // =====================================================================
-        // PENGATURAN DEFAULT CV / PT
-        // =====================================================================
-        function openSettingsModal() {
-            const savedDefault = localStorage.getItem('wms_default_cv') || '';
-            const customCvs = JSON.parse(localStorage.getItem('wms_custom_cvs') || '[]');
-            document.getElementById('settingDefaultCvSelect').value = savedDefault;
-            document.getElementById('settingCustomCvInput').value = customCvs.join(', ');
-            document.getElementById('settingsModal').classList.remove('hidden');
-        }
-
-        function closeSettingsModal() {
-            document.getElementById('settingsModal').classList.add('hidden');
-        }
-
-        async function saveScannerSettings() {
-            const rawCustom = document.getElementById('settingCustomCvInput').value;
-            const customList = rawCustom.split(',')
-                .map(s => s.trim().toUpperCase())
-                .filter(Boolean);
-
-            localStorage.setItem('wms_custom_cvs', JSON.stringify(Array.from(new Set(customList))));
-
-            const chosenDefault = document.getElementById('settingDefaultCvSelect').value.trim().toUpperCase();
-            localStorage.setItem('wms_default_cv', chosenDefault);
-
-            await refreshTodayData();
-            applySavedCvDefault();
-            closeSettingsModal();
-            showFeedback('success', '⚙️ PENGATURAN DISIMPAN', chosenDefault ? `Default CV/PT diatur ke: ${chosenDefault}` : 'Default CV/PT diatur ke: Kosong');
-        }
-
-        // =====================================================================
-        // KAMERA BARCODE (MENDUKUNG SCAN ANTREAN & SCAN EDIT RESI)
-        // =====================================================================
-        function openCameraFor(mode) {
-            cameraTargetMode = mode;
-            const container = document.getElementById('cameraContainer');
-            const label = document.getElementById('cameraModeLabel');
-
-            label.textContent = mode === 'EDIT_RESI'
-                ? '📷 Kamera Koreksi Resi (Edit)'
-                : '📷 Kamera Scan Resi Antrean';
-
-            container.classList.remove('hidden');
-
-            if (isCameraOn) return;
-
-            html5QrcodeScanner = new Html5Qrcode("reader");
-            html5QrcodeScanner.start(
-                { facingMode: "environment" },
-                { fps: 10, qrbox: { width: 250, height: 120 } },
-                (decodedText) => {
-                    const cleanCode = decodedText.trim().toUpperCase();
-                    if (cameraTargetMode === 'EDIT_RESI') {
-                        document.getElementById('editScanAwbInput').value = cleanCode;
-                        playTone('success');
-                        stopCamera();
-                    } else {
-                        addResiToQueue(cleanCode);
-                    }
-                }
-            ).catch(() => {
-                alert('Tidak dapat mengakses kamera. Pastikan izin kamera browser diaktifkan.');
-                container.classList.add('hidden');
-            });
-            isCameraOn = true;
-        }
-
-        function stopCamera() {
-            if (html5QrcodeScanner) {
-                html5QrcodeScanner.stop().catch(() => {});
-            }
-            document.getElementById('cameraContainer').classList.add('hidden');
-            isCameraOn = false;
-        }
-
-        function showFeedback(type, title, detail) {
-            const box = document.getElementById('scanFeedback');
-            const badge = document.getElementById('feedbackBadge');
-            const desc = document.getElementById('feedbackDetail');
-
-            box.className = 'rounded-2xl p-3.5 border text-center shadow-sm transition-all ' + (
-                type === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-800' :
-                type === 'info' ? 'bg-sky-50 border-sky-300 text-sky-800' :
-                'bg-rose-50 border-rose-300 text-rose-800'
-            );
-            badge.textContent = title;
-            desc.textContent = detail;
-            box.classList.remove('hidden');
-        }
-
-        // Offline Queue Management
-        function saveToOfflineQueue(item) {
-            const q = JSON.parse(localStorage.getItem('wms_offline_scans') || '[]');
-            q.push(item);
-            localStorage.setItem('wms_offline_scans', JSON.stringify(q));
-            updateOfflineUI();
-        }
-
-        function updateOfflineUI() {
-            const q = JSON.parse(localStorage.getItem('wms_offline_scans') || '[]');
-            const box = document.getElementById('offlineQueueBox');
-            if (q.length > 0) {
-                document.getElementById('offlineCount').textContent = q.length;
-                box.classList.remove('hidden');
-            } else {
-                box.classList.add('hidden');
-            }
-        }
-
-        async function syncOfflineQueue() {
-            updateOfflineUI();
-            if (!navigator.onLine) return;
-            const q = JSON.parse(localStorage.getItem('wms_offline_scans') || '[]');
-            if (q.length === 0) return;
-
-            for (const item of q) {
-                await db.from('scans').upsert(item, { onConflict: 'scan_date,awb' });
-            }
-            localStorage.removeItem('wms_offline_scans');
-            updateOfflineUI();
-            await refreshTodayData();
-        }
-
-        window.addEventListener('online', () => {
-            document.getElementById('connStatus').textContent = '● Online';
-            syncOfflineQueue();
-        });
-        window.addEventListener('offline', () => {
-            document.getElementById('connStatus').textContent = '● Offline';
-        });
-
-        function setupRealtime() {
-            db.channel('wms-scanner-realtime')
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => refreshTodayData())
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => refreshTodayData())
+        function setupUserRealtime() {
+            db.channel('wms-user-realtime')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadUserData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => loadUserData())
                 .subscribe();
         }
 
-        initApp();
+        initUserApp();
     </script>
 </body>
 </html>
