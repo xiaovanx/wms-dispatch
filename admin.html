@@ -904,8 +904,13 @@
             if (toInsert.length > 0) {
                 for (let i = 0; i < toInsert.length; i += 500) {
                     const chunk = toInsert.slice(i, i + 500);
-                    await db.from('orders').insert(chunk);
+                    const { error: insertErr } = await db.from('orders').insert(chunk);
+                    if (insertErr) {
+                        console.error('Supabase Insert Error:', insertErr);
+                        return alert('Gagal menyimpan ke database Supabase:\n' + insertErr.message + '\n\nDetail: ' + (insertErr.details || '-'));
+                    }
                 }
+            }
             }
 
             textEl.value = '';
