@@ -600,29 +600,61 @@
         }
 
         document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
+        document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
             e.preventDefault();
-            const email = document.getElementById('admEmail').value.trim();
-            const password = document.getElementById('admPass').value;
-            const { data, error } = await db.auth.signInWithPassword({ email, password });
-            if (error) {
-                const el = document.getElementById('admLoginError');
-                el.textContent = error.message;
-                el.classList.remove('hidden');
-            } else {
-                await onAdminLoggedIn(data.user);
+            const btn = e.target.querySelector('button[type="submit"]');
+            const errEl = document.getElementById('admLoginError');
+            errEl.classList.add('hidden');
+            btn.disabled = true;
+            btn.textContent = 'Memeriksa akun...';
+
+            try {
+                const email = document.getElementById('admEmail').value.trim();
+                const password = document.getElementById('admPass').value;
+                const { data, error } = await db.auth.signInWithPassword({ email, password });
+
+                if (error) {
+                    errEl.textContent = error.message;
+                    errEl.classList.remove('hidden');
+                    return;
+                }
+
+                if (data && data.user) {
+                    await onAdminLoggedIn(data.user);
+                } else {
+                    errEl.textContent = 'Login berhasil namun sesi tidak ditemukan. Coba muat ulang halaman.';
+                    errEl.classList.remove('hidden');
+                }
+            } catch (err) {
+                errEl.textContent = 'Terjadi kendala saat masuk: ' + (err.message || err);
+                errEl.classList.remove('hidden');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Masuk Dashboard Admin';
             }
         });
 
         async function onAdminLoggedIn(user) {
             adminUser = user;
-            const { data: profile } = await db.from('profiles').select('username, role').eq('id', user.id).single();
-            adminName = profile ? profile.username : 'Admin';
-            document.getElementById('admNameLabel').textContent = adminName;
+            // Langsung tutup layar login begitu Auth berhasil agar tidak nyangkut
             document.getElementById('adminLoginBox').classList.add('hidden');
 
-            await loadSkuMappings();
-            await reloadDashboard();
-            setupAdminRealtime();
+            try {
+                const { data: profile } = await db.from('profiles').select('username, role').eq('id', user.id).maybeSingle();
+                adminName = (profile && profile.username) ? profile.username : (user.email ? user.email.split('@')[0] : 'Admin');
+            } catch (_) {
+                adminName = user.email ? user.email.split('@')[0] : 'Admin';
+            }
+            document.getElementById('admNameLabel').textContent = adminName;
+
+            try {
+                await loadSkuMappings();
+                await reloadDashboard();
+                setupAdminRealtime();
+            } catch (err) {
+                console.error('Gagal memuat data awal:', err);
+                alert('Berhasil masuk, namun gagal memuat data awal: ' + (err.message || err));
+            }
         }
 
         async function logoutAdmin() {
