@@ -2,28 +2,10 @@
 // KONFIGURASI SUPABASE & MESIN LOGIKA WMS DISPATCH
 // ============================================================================
 
-const RAW_SUPABASE_URL = 'https://eblblemojxwbwnriikxu.supabase.co';
-const RAW_SUPABASE_KEY = 'sb_publishable_NdUMeluouGfSnuENbxl8Kw_jcgXcPTk';
+const SUPABASE_URL = 'https://eblblemojxwbwnriikxu.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_NdUMeluouGfSnuENbxl8Kw_jcgXcPTk';
 
-// Pembersih otomatis jika URL mengandung path tambahan atau spasi
-function normalizeSupabaseUrl(raw) {
-    let clean = String(raw || '').trim();
-    // Jika user tidak sengaja copy URL dashboard (supabase.com/dashboard/project/ID)
-    const dashMatch = clean.match(/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i);
-    if (dashMatch) {
-        return `https://${dashMatch[1]}.supabase.co`;
-    }
-    // Ambil origin murni (https://xxxx.supabase.co) tanpa /rest/v1 atau trailing slash
-    try {
-        const u = new URL(clean);
-        return u.origin;
-    } catch (e) {
-        return clean.replace(/\/+$/, '');
-    }
-}
-
-const SUPABASE_URL = normalizeSupabaseUrl(RAW_SUPABASE_URL);
-const SUPABASE_ANON_KEY = String(RAW_SUPABASE_KEY || '').trim();
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // Inisialisasi Client Supabase
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
