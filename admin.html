@@ -169,10 +169,10 @@
                         <h2 class="font-bold text-sm text-sky-400">1. Inputan Ana (Smart Upsert)</h2>
                         <span class="text-[10px] bg-sky-500/20 text-sky-300 px-2 py-0.5 rounded">Wajib Header</span>
                     </div>
-                    <p class="text-[11px] text-slate-400 mb-3">Upload file Excel/CSV atau copy-paste beserta baris <b>Header</b> (No. Pesanan, Resi, SKU, Qty, Ekspedisi, CV/PT).</p>
+                    <p class="text-[11px] text-slate-400 mb-3">Upload Excel/CSV atau paste beserta <b>Header</b>. Resi sama dengan No. Pesanan beda otomatis digabung menjadi 1 resi.</p>
                     <div class="grid grid-cols-2 gap-2 mb-2">
                         <div>
-                            <label class="block text-[11px] text-slate-400 mb-1">CV/PT (Ketik <b class="text-sky-300">AUTO</b> baca kolom):</label>
+                            <label class="block text-[11px] text-slate-400 mb-1">CV/PT (<b class="text-sky-300">AUTO</b> baca kolom):</label>
                             <input type="text" id="anaDefaultCv" value="AUTO" placeholder="AUTO atau ketik manual..."
                                 class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs uppercase">
                         </div>
@@ -182,7 +182,7 @@
                                 class="w-full text-[11px] text-slate-300 file:bg-slate-800 file:border-0 file:rounded file:px-2 file:py-1 file:text-sky-300">
                         </div>
                     </div>
-                    <textarea id="anaPasteBox" rows="8" placeholder="Tempel (Ctrl+V) beserta Header atau upload Excel...&#10;Contoh Header wajib:&#10;No. Pesanan&#9;Resi&#9;SKU&#9;Qty&#9;Ekspedisi&#9;CV/PT&#10;ORD001&#9;JX123&#9;XYZT&#9;1&#9;JNT&#9;CV SNM&#10;&#9;&#9;XYZB&#9;2&#9;&#9;"
+                    <textarea id="anaPasteBox" rows="8" placeholder="Tempel (Ctrl+V) beserta Header atau upload Excel...&#10;Contoh Header wajib:&#10;No. Pesanan&#9;Resi&#9;SKU&#9;Qty&#9;Ekspedisi&#9;CV/PT&#9;Alamat&#10;112&#9;JX123&#9;JLP&#9;1&#9;JNT&#9;CV SNM&#9;DEPOK&#10;110&#9;JX123&#9;JLP&#9;7&#9;JNT&#9;CV SNM&#9;DEPOK"
                         class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-xs font-mono focus:outline-none focus:border-sky-400"></textarea>
                 </div>
                 <button onclick="processPasteInput('ANA')" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-2.5 rounded-lg text-xs">
@@ -197,7 +197,7 @@
                         <h2 class="font-bold text-sm text-amber-400">2. Inputan Kilat (Excel / Paste)</h2>
                         <span class="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded">Pakai Kamus SKU</span>
                     </div>
-                    <p class="text-[11px] text-slate-400 mb-3">Unggah file Excel/CSV atau paste data kilat beserta <b>Header</b>. SKU berkode (misal XYZ662) otomatis diterjemahkan.</p>
+                    <p class="text-[11px] text-slate-400 mb-3">Unggah file Excel/CSV atau paste data kilat beserta <b>Header</b>. Kurir Sameday/Instan otomatis disatukan.</p>
                     <div class="grid grid-cols-2 gap-2 mb-2">
                         <div>
                             <label class="block text-[11px] text-slate-400 mb-1">CV/PT (<b class="text-amber-300">AUTO</b> baca kolom):</label>
@@ -358,8 +358,8 @@
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
                 <div class="flex flex-wrap justify-between items-center gap-2">
                     <div>
-                        <h2 class="font-bold text-sm text-sky-400">Laporan Ekspedisi & Surat Jalan PDF</h2>
-                        <p class="text-[11px] text-slate-400">Rekap paket tervalidasi per kurir & cetak PDF Handover A5.</p>
+                        <h2 class="font-bold text-sm text-sky-400">Laporan Ekspedisi (Per Induk Kurir & Alamat)</h2>
+                        <p class="text-[11px] text-slate-400">Menggabungkan layanan per induk kurir (misal Anteraja + Anteraja Sameday -> Anteraja).</p>
                     </div>
                     <div class="flex items-center gap-1.5">
                         <select id="pdfHandoverEkspSelect" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-xs">
@@ -374,7 +374,7 @@
                 <table class="w-full text-left text-xs border-collapse">
                     <thead class="bg-slate-800 text-slate-300">
                         <tr>
-                            <th class="p-2.5">Ekspedisi</th>
+                            <th class="p-2.5">Induk Ekspedisi</th>
                             <th class="p-2.5 text-right">Target Resi</th>
                             <th class="p-2.5 text-right">Ter-scan Valid</th>
                             <th class="p-2.5">Sebaran Kota / Alamat</th>
@@ -717,7 +717,9 @@
         }
 
         // =====================================================================
-        // 5. PEMROSESAN INPUTAN ANA, KILAT & PDF (WAJIB HEADER & AUTO CV/PT)
+        // 5. PEMROSESAN INPUTAN ANA, KILAT & PDF
+        //    - Resi yang sama (meski beda No. Pesanan) digabung jadi 1 resi
+        //    - Simpan raw_ekspedisi di meta untuk Laporan Alamat
         // =====================================================================
         async function processPasteInput(sourceType) {
             const textEl = sourceType === 'ANA' ? document.getElementById('anaPasteBox')
@@ -742,7 +744,7 @@
                 return alert('Tidak ditemukan baris data di bawah header. Pastikan ada baris isi di bawah judul kolom.');
             }
 
-            const groupedByAwb = {};
+            const groupedByPacket = {};
             const unknownCodes = new Set();
 
             rawRecords.forEach(rec => {
@@ -752,11 +754,14 @@
                     return;
                 }
 
-                if (!groupedByAwb[rec.awb]) {
-                    groupedByAwb[rec.awb] = {
+                // Kunci penggabungan: packet_key (Resi untuk Reguler; Resi/No.Pesanan untuk Instan & Sameday)
+                const key = rec.packet_key;
+                if (!groupedByPacket[key]) {
+                    groupedByPacket[key] = {
                         awb: rec.awb,
-                        order_number: rec.order_number,
-                        ekspedisi: rec.ekspedisi,
+                        orderNumbers: new Set(),
+                        ekspedisi: rec.ekspedisi, // Sudah dinormalisasi (misal INSTAN & SAMEDAY)
+                        rawEkspedisi: rec.raw_ekspedisi, // Kurir asli (misal ANTERAJASAMEDAY)
                         cv_pt: rec.cv_pt,
                         destination_city: rec.destination_city,
                         source: sourceType,
@@ -764,8 +769,13 @@
                     };
                 }
 
+                if (rec.order_number) groupedByPacket[key].orderNumbers.add(rec.order_number);
+                if (!groupedByPacket[key].destination_city && rec.destination_city) {
+                    groupedByPacket[key].destination_city = rec.destination_city;
+                }
+
                 resolved.items.forEach(it => {
-                    groupedByAwb[rec.awb].itemMap[it.sku] = (groupedByAwb[rec.awb].itemMap[it.sku] || 0) + it.qty;
+                    groupedByPacket[key].itemMap[it.sku] = (groupedByPacket[key].itemMap[it.sku] || 0) + it.qty;
                 });
             });
 
@@ -777,8 +787,8 @@
                 document.getElementById('unknownSkuBanner').classList.add('hidden');
             }
 
-            const awbList = Object.keys(groupedByAwb);
-            if (awbList.length === 0) return;
+            const packetKeys = Object.keys(groupedByPacket);
+            if (packetKeys.length === 0) return;
 
             const existingMap = {};
             allOrders.forEach(o => { existingMap[o.awb] = o; });
@@ -800,13 +810,18 @@
 
             const toInsert = [];
 
-            for (const awb of awbList) {
-                const g = groupedByAwb[awb];
-                const itemsArr = Object.keys(g.itemMap).map(sku => ({ sku, qty: g.itemMap[sku] }));
+            for (const key of packetKeys) {
+                const g = groupedByPacket[key];
+                const itemsArr = Object.keys(g.itemMap).map(sku => ({
+                    sku,
+                    qty: g.itemMap[sku],
+                    raw_courier: g.rawEkspedisi
+                }));
                 const convertedSku = buildConvertedSkuLabel(itemsArr);
                 const canonicalKey = buildCanonicalKey(itemsArr);
+                const combinedOrderNo = Array.from(g.orderNumbers).join(', ');
 
-                const existing = existingMap[awb];
+                const existing = existingMap[g.awb];
 
                 if (existing) {
                     if (existing.is_locked) {
@@ -816,14 +831,18 @@
 
                     if (existing.canonical_key === canonicalKey && existing.cv_pt === g.cv_pt && existing.ekspedisi === g.ekspedisi) {
                         if (existing.source !== 'ANA' && sourceType === 'ANA') {
-                            await db.from('orders').update({ source: 'ANA', revision_note: 'Sinkron dari Ana (Eks-Instan/Kilat)' }).eq('id', existing.id);
+                            await db.from('orders').update({
+                                source: 'ANA',
+                                order_number: combinedOrderNo || existing.order_number,
+                                revision_note: 'Sinkron dari Ana (Eks-Instan/Kilat)'
+                            }).eq('id', existing.id);
                         }
                         countSkipped++;
                         continue;
                     }
 
                     const revNote = `Awal: ${existing.converted_sku} -> Revisi (${sourceType}): ${convertedSku}`;
-                    const todayScan = scansTodayMap[awb];
+                    const todayScan = scansTodayMap[g.awb];
                     let newStatus = existing.fulfillment_status;
                     if (todayScan) {
                         newStatus = todayScan.canonical_key === canonicalKey ? 'TERPENUHI' : 'CEK_ULANG';
@@ -835,7 +854,8 @@
                         canonical_key: canonicalKey,
                         cv_pt: g.cv_pt,
                         ekspedisi: g.ekspedisi,
-                        order_number: g.order_number || existing.order_number,
+                        order_number: combinedOrderNo || existing.order_number,
+                        destination_city: g.destination_city || existing.destination_city,
                         source: sourceType,
                         is_revised: true,
                         revision_note: revNote,
@@ -845,8 +865,8 @@
 
                     countRevised++;
                 } else {
-                    const todayScan = scansTodayMap[awb];
-                    const preScan = preDispatchMap[awb];
+                    const todayScan = scansTodayMap[g.awb];
+                    const preScan = preDispatchMap[g.awb];
 
                     let status = 'BELUM';
                     let isPreMatched = false;
@@ -864,8 +884,8 @@
 
                     toInsert.push({
                         session_date: selectedDate,
-                        awb: awb,
-                        order_number: g.order_number,
+                        awb: g.awb,
+                        order_number: combinedOrderNo,
                         cv_pt: g.cv_pt,
                         ekspedisi: g.ekspedisi,
                         source: sourceType,
@@ -891,10 +911,9 @@
             textEl.value = '';
             await reloadDashboard();
             switchTab('tabMonitor');
-            alert(`Selesai memproses ${sourceType}:\n• ${countInserted} Resi Baru ditambahkan\n• ${countSkipped} Resi Identik dilewati (anti-duplikat)\n• ${countRevised} Resi Terdeteksi Revisi (ditandai)\n• ${countLockedSkipped} Resi Terkunci Manual (🔒) dilindungi`);
+            alert(`Selesai memproses ${sourceType}:\n• ${countInserted} Resi/Paket Unik ditambahkan\n• ${countSkipped} Resi Identik dilewati (anti-duplikat)\n• ${countRevised} Resi Terdeteksi Revisi (ditandai)\n• ${countLockedSkipped} Resi Terkunci Manual (🔒) dilindungi`);
         }
 
-        // Upload File Excel/CSV universal (dipakai oleh Inputan Ana maupun Inputan Kilat)
         function handleExcelUpload(event, targetTextareaId) {
             const file = event.target.files[0];
             if (!file) return;
@@ -925,11 +944,11 @@
 
                     const awbMatch = pageText.match(/(?:Resi|AWB|Tracking|No\.?\s*Pengiriman)[:\s]*([A-Z0-9-]{8,25})/i);
                     const orderMatch = pageText.match(/(?:Pesanan|Order\s*ID|No\.?\s*Order)[:\s]*([A-Z0-9-]{8,25})/i);
-                    const ekspMatch = pageText.match(/(GOJEK|GOSEND|GRAB|SHOPEE\s*INSTANT|INSTANT|SAMEDAY|SPX|JNT)/i);
+                    const ekspMatch = pageText.match(/(GOJEK|GOSEND|GRAB|SHOPEE\s*INSTANT|SHOPEESAMEDAY|ANTERAJASAMEDAY|INSTANT|SAMEDAY|SPX|JNT)/i);
                     const skuMatch = pageText.match(/([A-Z]{2,6}(?:-\d{2,5}|\d{2,5})?)\s*(?:x|\*|Qty[:\s]*)\s*(\d+)/i);
 
-                    const awb = awbMatch ? awbMatch[1].toUpperCase() : `PDF-${Date.now()}-${p}`;
-                    const orderNo = orderMatch ? orderMatch[1].toUpperCase() : '';
+                    const awb = awbMatch ? awbMatch[1].toUpperCase() : '';
+                    const orderNo = orderMatch ? orderMatch[1].toUpperCase() : `PDF-${Date.now()}-${p}`;
                     const eksp = ekspMatch ? ekspMatch[1].toUpperCase() : 'INSTAN';
                     const sku = skuMatch ? skuMatch[1].toUpperCase() : 'CEK_SKU_PDF';
                     const qty = skuMatch ? skuMatch[2] : '1';
@@ -1288,13 +1307,22 @@
                 </tr>
             `;
 
+            // Laporan Ekspedisi & Alamat:
+            // Mengelompokkan berdasarkan Induk Kurir Asli (raw_courier -> normalizeReportBaseCourier)
+            // Contoh: ANTERAJA, ANTERAJA SAMEDAY, ANTER AJA REGULER -> ANTERAJA
             const ekspStats = {};
+            const handoverEkspSet = new Set();
+
             orders.forEach(o => {
-                if (!ekspStats[o.ekspedisi]) ekspStats[o.ekspedisi] = { target: 0, valid: 0, cities: {} };
-                ekspStats[o.ekspedisi].target++;
-                if (o.fulfillment_status === 'TERPENUHI') ekspStats[o.ekspedisi].valid++;
+                handoverEkspSet.add(o.ekspedisi);
+                const rawCourier = (o.raw_items && o.raw_items[0] && o.raw_items[0].raw_courier) ? o.raw_items[0].raw_courier : o.ekspedisi;
+                const baseCourier = normalizeReportBaseCourier(rawCourier);
+
+                if (!ekspStats[baseCourier]) ekspStats[baseCourier] = { target: 0, valid: 0, cities: {} };
+                ekspStats[baseCourier].target++;
+                if (o.fulfillment_status === 'TERPENUHI') ekspStats[baseCourier].valid++;
                 if (o.destination_city) {
-                    ekspStats[o.ekspedisi].cities[o.destination_city] = (ekspStats[o.ekspedisi].cities[o.destination_city] || 0) + 1;
+                    ekspStats[baseCourier].cities[o.destination_city] = (ekspStats[baseCourier].cities[o.destination_city] || 0) + 1;
                 }
             });
 
@@ -1303,7 +1331,7 @@
             const ekspKeys = Object.keys(ekspStats).sort();
 
             ekspSelect.innerHTML = `<option value="ALL">Semua Ekspedisi</option>` +
-                ekspKeys.map(k => `<option value="${k}">${k}</option>`).join('');
+                Array.from(handoverEkspSet).sort().map(k => `<option value="${k}">${k}</option>`).join('');
 
             ekspBody.innerHTML = ekspKeys.map(k => {
                 const st = ekspStats[k];
