@@ -5,12 +5,7 @@
 const SUPABASE_URL = 'https://eblblemojxwbwnriikxu.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_NdUMeluouGfSnuENbxl8Kw_jcgXcPTk';
 
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
 // Inisialisasi Client Supabase
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-// Inisialisasi Client Supabase (Library dimuat via CDN di HTML)
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // Helper: Ambil Tanggal Hari Ini Format YYYY-MM-DD (WIB / Lokal)
