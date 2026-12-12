@@ -813,4 +813,96 @@
             const totalCount = baseFiltered.length;
             const benarCount = baseFiltered.filter(s => s.validation_status === 'BENAR').length;
             const salahCount = baseFiltered.filter(s => s.validation_status === 'SALAH').length;
-            const blmInputCount = baseFiltered.filter(s => s.validation_status === '
+            const blmInputCount = baseFiltered.filter(s => s.validation_status === 'KIRIM_DULUAN').length;
+
+            document.getElementById('statTotalCount').textContent = totalCount;
+            document.getElementById('statBenarCount').textContent = benarCount;
+            document.getElementById('statSalahCount').textContent = salahCount;
+            document.getElementById('statBlmInputCount').textContent = blmInputCount;
+
+            const sessionPosMap = {};
+            if (lastSubmittedSession) {
+                lastSubmittedSession.items.forEach(it => {
+                    sessionPosMap[it.awb] = it;
+                });
+            }
+
+            const tableRows = baseFiltered.filter(s => {
+                if (activeStatusFilter === 'ALL') return true;
+                return s.validation_status === activeStatusFilter;
+            });
+
+            const tbody = document.getElementById('scanHistoryTableBody');
+            if (tableRows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">Belum ada data scan.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = tableRows.map(s => {
+                const isWrong = s.validation_status === 'SALAH';
+                const isBlmInput = s.validation_status === 'KIRIM_DULUAN';
+                const sessionInfo = sessionPosMap[s.awb];
+
+                const rowBg = isWrong ? 'bg-rose-50/90' : 'bg-white';
+                const awbHighlight = isBlmInput
+                    ? `<span class="bg-amber-400/90 text-slate-950 font-extrabold px-1 rounded leading-relaxed">${s.awb}</span>`
+                    : `<span class="font-bold text-slate-800">${s.awb}</span>`;
+
+                const statusHtml = isWrong
+                    ? `<span class="font-extrabold text-rose-600">Salah</span>`
+                    : isBlmInput
+                    ? `<span class="font-extrabold text-amber-600 leading-tight block">Blm<br>Input</span>`
+                    : `<span class="font-extrabold text-emerald-600">Benar</span>`;
+
+                let sessionNoteHtml = '';
+                if (isWrong && sessionInfo) {
+                    sessionNoteHtml = `
+                        <div class="mt-1 text-[10px] font-sans font-bold text-rose-700 bg-rose-100 border border-rose-200 rounded px-1.5 py-0.5">
+                            Sesi ini: ke-${sessionInfo.orderFromFirst} dr awal / ke-${sessionInfo.orderFromLast} dr akhir
+                        </div>
+                    `;
+                }
+
+                return `
+                    <tr data-awb="${s.awb}" data-status="${s.validation_status}" class="${rowBg} transition">
+                        <td class="py-3 px-2 font-bold text-slate-600 text-[11px] max-w-[78px] truncate">${s.ekspedisi}</td>
+                        <td class="py-3 px-2 font-mono text-[11px] break-all">
+                            ${awbHighlight}
+                            ${sessionNoteHtml}
+                        </td>
+                        <td class="py-3 px-2 font-mono font-bold text-slate-700 text-[11px]">${s.scanned_sku}</td>
+                        <td class="py-3 px-2 text-center text-[11px]">${statusHtml}</td>
+                        <td class="py-3 px-2 text-right text-slate-500 font-semibold text-[11px]">${s.pic_username}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function exportUserScanExcel() {
+            if (allTodayScans.length === 0) return alert('Belum ada data scan untuk diunduh.');
+            const rows = allTodayScans.map((s, i) => ({
+                No: i + 1,
+                Tanggal: s.scan_date,
+                Ekspedisi: s.ekspedisi,
+                Resi: s.awb,
+                SKU: s.scanned_sku,
+                Status: s.validation_status,
+                PIC: s.pic_username
+            }));
+            const ws = XLSX.utils.json_to_sheet(rows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Hasil_Scan');
+            XLSX.writeFile(wb, `Hasil_Scan_${currentUsername}_${todayDate}.xlsx`);
+        }
+
+        function setupUserRealtime() {
+            db.channel('wms-user-realtime')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadUserData(true))
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => loadUserData(false))
+                .subscribe();
+        }
+
+        initUserApp();
+    </script>
+</body>
+</html>
