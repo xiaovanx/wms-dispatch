@@ -454,56 +454,46 @@
         // 1. AUTENTIKASI & INISIALISASI
         // =====================================================================
         async function initAdmin() {
-            document.getElementById('sessionDatePicker').value = selectedDate;
-            const { data: { session } } = await db.auth.getSession();
-            if (session) {
-                await onAdminLoggedIn(session.user);
-            }
-        }
+        
+    // ... (biarkan script lain tetap)
 
-        document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const email = document.getElementById('admEmail').value.trim();
-            const password = document.getElementById('admPass').value;
+    document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const email = document.getElementById('admEmail').value.trim();
+        const password = document.getElementById('admPass').value;
+        const errorEl = document.getElementById('admLoginError');
+        const btn = e.target.querySelector('button[type="submit"]');
+
+        // Tampilkan loading
+        btn.disabled = true;
+        btn.textContent = 'Sedang masuk...';
+        errorEl.classList.add('hidden');
+        errorEl.textContent = '';
+
+        try {
+            // Cek dulu apakah supabase sudah termuat
+            if (!window.supabase || !db) {
+                throw new Error('Supabase belum termuat. Cek file config.js');
+            }
+
             const { data, error } = await db.auth.signInWithPassword({ email, password });
+
             if (error) {
-                const el = document.getElementById('admLoginError');
-                el.textContent = error.message;
-                el.classList.remove('hidden');
-            } else {
-                await onAdminLoggedIn(data.user);
+                throw error;
             }
-        });
 
-        async function onAdminLoggedIn(user) {
-            adminUser = user;
-            const { data: profile } = await db.from('profiles').select('username, role').eq('id', user.id).single();
-            adminName = profile ? profile.username : 'Admin';
-            document.getElementById('admNameLabel').textContent = adminName;
-            document.getElementById('adminLoginBox').classList.add('hidden');
+            await onAdminLoggedIn(data.user);
 
-            await loadSkuMappings();
-            await reloadDashboard();
-            setupAdminRealtime();
+        } catch (err) {
+            console.error(err); // tetap ada untuk yang bisa buka console
+            errorEl.textContent = err.message || 'Terjadi kesalahan saat login';
+            errorEl.classList.remove('hidden');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Masuk Dashboard Admin';
         }
-
-        async function logoutAdmin() {
-            await db.auth.signOut();
-            location.reload();
-        }
-
-        function switchTab(tabId) {
-            document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
-            document.getElementById(tabId).classList.remove('hidden');
-
-            document.querySelectorAll('.tab-btn').forEach(b => {
-                b.classList.remove('border-emerald-400', 'text-emerald-400');
-                b.classList.add('border-transparent', 'text-slate-400');
-            });
-            const activeBtn = document.getElementById('btn-' + tabId);
-            activeBtn.classList.remove('border-transparent', 'text-slate-400');
-            activeBtn.classList.add('border-emerald-400', 'text-emerald-400');
-        }
+    });
 
         // =====================================================================
         // 2. MUAT DATA & FILTER CV/PT
