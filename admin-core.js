@@ -5,6 +5,11 @@
 // Tutup Buku Harian, Seleksi Titipan Besok, dan Auto-Cleanup Tengah Malam
 // =====================================================================
 
+// Pengaman global agar tidak pernah muncul "renderPivotTable is not defined"
+// meskipun admin-reports.js belum termuat atau tidak ada di admin.html
+window.renderPivotTable = window.renderPivotTable || function () {};
+window.renderProductAndEkspedisiReports = window.renderProductAndEkspedisiReports || function () {};
+
 let allOrders = [];
 let allScans = [];
 let skuMappingsDict = {};
@@ -16,6 +21,32 @@ let editingMatchedScanObj = null;
 let selectedMonitorAwbs = new Set();
 let pendingDeleteTargets = { awbs: [], orderIds: [], scanIds: [] };
 let closeBookSourceDate = '';
+
+function showAdminToast(message, type = 'success') {
+    let toast = document.getElementById('adminFloatingToast');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'adminFloatingToast';
+        toast.className = 'fixed bottom-5 right-5 z-[9999] max-w-md px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold transition-all duration-300';
+        document.body.appendChild(toast);
+    }
+    const styles = type === 'error'
+        ? 'bg-rose-950/95 border-rose-500 text-rose-100'
+        : type === 'warning'
+            ? 'bg-amber-950/95 border-amber-500 text-amber-100'
+            : 'bg-emerald-950/95 border-emerald-500 text-emerald-100';
+
+    toast.className = `fixed bottom-5 right-5 z-[9999] max-w-md px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold transition-all duration-300 whitespace-pre-line ${styles}`;
+    toast.textContent = message;
+    toast.style.opacity = '1';
+    toast.style.transform = 'translateY(0)';
+
+    clearTimeout(window._adminToastTimer);
+    window._adminToastTimer = setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(12px)';
+    }, 6500);
+}
 
 function getLocalTodayIso() {
     const now = new Date();
@@ -96,32 +127,36 @@ function switchTab(tabId) {
         b.classList.remove('border-emerald-400', 'text-emerald-400');
         b.classList.add('border-transparent', 'text-slate-400');
     });
-    document.getElementById(tabId).classList.remove('hidden');
+    const targetPanel = document.getElementById(tabId);
+    if (targetPanel) targetPanel.classList.remove('hidden');
     const activeBtn = document.getElementById('btn-' + tabId);
-    activeBtn.classList.remove('border-transparent', 'text-slate-400');
-    activeBtn.classList.add('border-emerald-400', 'text-emerald-400');
+    if (activeBtn) {
+        activeBtn.classList.remove('border-transparent', 'text-slate-400');
+        activeBtn.classList.add('border-emerald-400', 'text-emerald-400');
+    }
 }
 
-// =====================================================================
-// DETEKSI SISA TRANSAKSI KEMARIN (AUTO-MIDNIGHT 00:00 WIB CHECK)
-// =====================================================================
 async function checkStalePreviousDaysData() {
-    const todayIso = getLocalTodayIso();
-    const [{ count: oldOrderCount }, { count: oldScanCount }] = await Promise.all([
-        db.from('orders').select('id', { count: 'exact', head: true }).lt('session_date', todayIso),
-        db.from('scans').select('id', { count: 'exact', head: true }).lt('scan_date', todayIso)
-    ]);
+    try {
+        const todayIso = getLocalTodayIso();
+        const [{ count: oldOrderCount }, { count: oldScanCount }] = await Promise.all([
+            db.from('orders').select('id', { count: 'exact', head: true }).lt('session_date', todayIso),
+            db.from('scans').select('id', { count: 'exact', head: true }).lt('scan_date', todayIso)
+        ]);
 
-    const totalStale = (oldOrderCount || 0) + (oldScanCount || 0);
-    const banner = document.getElementById('staleDataBanner');
-    const countLabel = document.getElementById('staleDataCountText');
-    if (banner && countLabel) {
-        if (totalStale > 0) {
-            countLabel.textContent = `${oldOrderCount || 0} Inputan & ${oldScanCount || 0} Scan`;
-            banner.classList.remove('hidden');
-        } else {
-            banner.classList.add('hidden');
+        const totalStale = (oldOrderCount || 0) + (oldScanCount || 0);
+        const banner = document.getElementById('staleDataBanner');
+        const countLabel = document.getElementById('staleDataCountText');
+        if (banner && countLabel) {
+            if (totalStale > 0) {
+                countLabel.textContent = `${oldOrderCount || 0} Inputan & ${oldScanCount || 0} Scan`;
+                banner.classList.remove('hidden');
+            } else {
+                banner.classList.add('hidden');
+            }
         }
+    } catch (e) {
+        console.warn('checkStalePreviousDaysData skip:', e);
     }
 }
 
@@ -136,8 +171,11 @@ async function reloadDashboard() {
     allOrders = orders || [];
     allScans = scans || [];
 
-    // Sinkronisasi otomatis apabila PIC scan dengan urutan terbalik (misal input XYZT1XYZN1, scan XYZN1XYZT1)
-    await autoReconcileOrderInsensitiveMatches();
+    try {
+        await autoReconcileOrderInsensitiveMatches();
+    } catch (e) {
+        console.warn('autoReconcile warning:', e);
+    }
 
     const validAwbs = new Set([...allOrders.map(o => o.awb), ...allScans.map(s => s.awb)]);
     selectedMonitorAwbs.forEach(awb => {
@@ -148,12 +186,17 @@ async function reloadDashboard() {
     renderProgressBars();
     renderMonitorShortcutCards();
     renderMonitorTable();
-    if (typeof renderPivotTable === 'function') renderPivotTable();
-    if (typeof renderProductAndEkspedisiReports === 'function') renderProductAndEkspedisiReports();
+
+    try {
+        if (typeof window.renderPivotTable === 'function') window.renderPivotTable();
+        if (typeof window.renderProductAndEkspedisiReports === 'function') window.renderProductAndEkspedisiReports();
+    } catch (reportErr) {
+        console.warn('Laporan render skip:', reportErr);
+    }
+
     await checkStalePreviousDaysData();
 }
 
-// Memastikan jika urutan item scan berbeda namun isi & qty sama (XYZT1XYZN1 vs XYZN1XYZT1), status langsung BENAR & TERPENUHI
 async function autoReconcileOrderInsensitiveMatches() {
     const scanByAwb = {};
     allScans.forEach(s => { scanByAwb[s.awb] = s; });
@@ -162,7 +205,7 @@ async function autoReconcileOrderInsensitiveMatches() {
         const sc = scanByAwb[o.awb];
         if (!sc) continue;
 
-        const orderCanon = o.canonical_key || buildCanonicalKey(o.raw_items || []);
+        const orderCanon = o.canonical_key || (typeof buildCanonicalKey === 'function' ? buildCanonicalKey(o.raw_items || []) : '');
         const scanCanon = typeof getScanCanonicalKey === 'function' ? getScanCanonicalKey(sc) : (sc.canonical_key || '');
         if (!orderCanon || !scanCanon) continue;
 
@@ -196,6 +239,7 @@ function buildCvFilterPills() {
     allScans.forEach(s => { if (s.cv_pt && s.cv_pt !== 'PENDING_INPUT') cvSet.add(s.cv_pt); });
 
     const bar = document.getElementById('cvFilterBar');
+    if (!bar) return;
     bar.innerHTML = Array.from(cvSet).map(cv => {
         const isActive = activeCvFilter === cv;
         const label = cv === 'ALL' ? 'Semua CV/PT' : cv;
@@ -210,8 +254,10 @@ function setCvFilter(cv) {
     renderProgressBars();
     renderMonitorShortcutCards();
     renderMonitorTable();
-    if (typeof renderPivotTable === 'function') renderPivotTable();
-    if (typeof renderProductAndEkspedisiReports === 'function') renderProductAndEkspedisiReports();
+    try {
+        if (typeof window.renderPivotTable === 'function') window.renderPivotTable();
+        if (typeof window.renderProductAndEkspedisiReports === 'function') window.renderProductAndEkspedisiReports();
+    } catch (e) {}
 }
 
 function getFilteredOrders() {
@@ -507,6 +553,7 @@ function copyUnfulfilledToWa() {
     });
 
     navigator.clipboard.writeText(lines.join('\n')).then(() => {
+        showAdminToast(`Berhasil menyalin ${unfulfilled.length} resi yang belum ter-scan ke clipboard!`);
         alert(`Berhasil menyalin ${unfulfilled.length} resi yang belum ter-scan ke clipboard (siap paste ke WhatsApp)!`);
     });
 }
@@ -588,7 +635,7 @@ async function applyBatchChangeCvPt() {
     document.getElementById('batchTargetCvInput').value = '';
     clearRowSelection();
     await reloadDashboard();
-    alert(`Berhasil mengubah CV/PT menjadi "${newCv}" untuk ${awbList.length} resi.`);
+    showAdminToast(`Berhasil mengubah CV/PT menjadi "${newCv}" untuk ${awbList.length} resi.`);
 }
 
 async function applyBatchChangeScanEkspedisi() {
@@ -617,7 +664,7 @@ async function applyBatchChangeScanEkspedisi() {
 
     clearRowSelection();
     await reloadDashboard();
-    alert(`Berhasil mengubah ekspedisi hasil scan menjadi "${targetEksp}" untuk ${scansToUpdate.length} resi.`);
+    showAdminToast(`Berhasil mengubah ekspedisi hasil scan menjadi "${targetEksp}" untuk ${scansToUpdate.length} resi.`);
 }
 
 // =====================================================================
@@ -695,32 +742,39 @@ async function executeDeleteSelectedData() {
 
     try {
         if (delScan && pendingDeleteTargets.scanIds.length > 0) {
-            const { error: scanErr } = await db.from('scans')
-                .delete()
-                .in('id', pendingDeleteTargets.scanIds);
-            if (scanErr) throw scanErr;
+            for (let i = 0; i < pendingDeleteTargets.scanIds.length; i += 200) {
+                const { error: scanErr } = await db.from('scans')
+                    .delete()
+                    .in('id', pendingDeleteTargets.scanIds.slice(i, i + 200));
+                if (scanErr) throw scanErr;
+            }
 
             if (!delOrder && pendingDeleteTargets.orderIds.length > 0) {
-                const { error: resetErr } = await db.from('orders')
-                    .update({
-                        fulfillment_status: 'BELUM',
-                        actual_scan_date: null,
-                        is_pre_dispatch_matched: false
-                    })
-                    .in('id', pendingDeleteTargets.orderIds);
-                if (resetErr) throw resetErr;
+                for (let i = 0; i < pendingDeleteTargets.orderIds.length; i += 200) {
+                    const { error: resetErr } = await db.from('orders')
+                        .update({
+                            fulfillment_status: 'BELUM',
+                            actual_scan_date: null,
+                            is_pre_dispatch_matched: false
+                        })
+                        .in('id', pendingDeleteTargets.orderIds.slice(i, i + 200));
+                    if (resetErr) throw resetErr;
+                }
             }
         }
 
         if (delOrder && pendingDeleteTargets.orderIds.length > 0) {
-            const { error: ordErr } = await db.from('orders')
-                .delete()
-                .in('id', pendingDeleteTargets.orderIds);
-            if (ordErr) throw ordErr;
+            for (let i = 0; i < pendingDeleteTargets.orderIds.length; i += 200) {
+                const { error: ordErr } = await db.from('orders')
+                    .delete()
+                    .in('id', pendingDeleteTargets.orderIds.slice(i, i + 200));
+                if (ordErr) throw ordErr;
+            }
         }
 
         closeDeleteModal();
         clearRowSelection();
+        showAdminToast('✅ Data berhasil dihapus!');
         await reloadDashboard();
         alert('Data berhasil dihapus sesuai pilihan Anda.');
     } catch (err) {
@@ -845,11 +899,12 @@ async function saveEditedOrder() {
     }).eq('id', editingOrderObj.id);
 
     closeEditModal();
+    showAdminToast('✅ Perubahan target resi berhasil disimpan!');
     await reloadDashboard();
 }
 
 // =====================================================================
-// TUTUP BUKU HARIAN, BACKUP EXCEL 4-SHEET, PILIH TITIPAN & CLEANUP
+// TUTUP BUKU HARIAN, BACKUP EXCEL, PILIH TITIPAN & CLEANUP
 // =====================================================================
 async function openCloseBookModal(fromStaleBanner = false) {
     const todayIso = getLocalTodayIso();
