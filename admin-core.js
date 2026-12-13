@@ -1,6 +1,7 @@
 // =====================================================================
 // admin-core.js
 // Autentikasi Admin, Reload Dashboard, Monitoring, Edit Modal, Batch Aksi,
+// Validasi Order-Insensitive (XYZT1XYZN1 == XYZN1XYZT1),
 // Tutup Buku Harian, Seleksi Titipan Besok, dan Auto-Cleanup Tengah Malam
 // =====================================================================
 
@@ -135,6 +136,9 @@ async function reloadDashboard() {
     allOrders = orders || [];
     allScans = scans || [];
 
+    // Sinkronisasi otomatis apabila PIC scan dengan urutan terbalik (misal input XYZT1XYZN1, scan XYZN1XYZT1)
+    await autoReconcileOrderInsensitiveMatches();
+
     const validAwbs = new Set([...allOrders.map(o => o.awb), ...allScans.map(s => s.awb)]);
     selectedMonitorAwbs.forEach(awb => {
         if (!validAwbs.has(awb)) selectedMonitorAwbs.delete(awb);
@@ -144,9 +148,46 @@ async function reloadDashboard() {
     renderProgressBars();
     renderMonitorShortcutCards();
     renderMonitorTable();
-    renderPivotTable();
-    renderProductAndEkspedisiReports();
+    if (typeof renderPivotTable === 'function') renderPivotTable();
+    if (typeof renderProductAndEkspedisiReports === 'function') renderProductAndEkspedisiReports();
     await checkStalePreviousDaysData();
+}
+
+// Memastikan jika urutan item scan berbeda namun isi & qty sama (XYZT1XYZN1 vs XYZN1XYZT1), status langsung BENAR & TERPENUHI
+async function autoReconcileOrderInsensitiveMatches() {
+    const scanByAwb = {};
+    allScans.forEach(s => { scanByAwb[s.awb] = s; });
+
+    for (const o of allOrders) {
+        const sc = scanByAwb[o.awb];
+        if (!sc) continue;
+
+        const orderCanon = o.canonical_key || buildCanonicalKey(o.raw_items || []);
+        const scanCanon = typeof getScanCanonicalKey === 'function' ? getScanCanonicalKey(sc) : (sc.canonical_key || '');
+        if (!orderCanon || !scanCanon) continue;
+
+        const isMatch = orderCanon === scanCanon;
+        const expectedOrderStatus = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
+        const expectedScanStatus = isMatch ? 'BENAR' : 'SALAH';
+
+        if (o.fulfillment_status !== expectedOrderStatus) {
+            o.fulfillment_status = expectedOrderStatus;
+            await db.from('orders').update({
+                fulfillment_status: expectedOrderStatus,
+                actual_scan_date: sc.scan_date
+            }).eq('id', o.id);
+        }
+
+        if (sc.validation_status !== expectedScanStatus || sc.canonical_key !== scanCanon) {
+            sc.validation_status = expectedScanStatus;
+            sc.canonical_key = scanCanon;
+            await db.from('scans').update({
+                validation_status: expectedScanStatus,
+                canonical_key: scanCanon,
+                cv_pt: o.cv_pt
+            }).eq('id', sc.id);
+        }
+    }
 }
 
 function buildCvFilterPills() {
@@ -169,8 +210,8 @@ function setCvFilter(cv) {
     renderProgressBars();
     renderMonitorShortcutCards();
     renderMonitorTable();
-    renderPivotTable();
-    renderProductAndEkspedisiReports();
+    if (typeof renderPivotTable === 'function') renderPivotTable();
+    if (typeof renderProductAndEkspedisiReports === 'function') renderProductAndEkspedisiReports();
 }
 
 function getFilteredOrders() {
@@ -738,7 +779,10 @@ function applyScannedVersionToEdit() {
     if (!editingMatchedScanObj) return;
     const container = document.getElementById('editSkuRowsContainer');
     container.innerHTML = '';
-    (editingMatchedScanObj.scanned_items || []).forEach(it => addEditSkuRow(it.sku, it.qty));
+    const items = Array.isArray(editingMatchedScanObj.scanned_items) && editingMatchedScanObj.scanned_items.length > 0
+        ? editingMatchedScanObj.scanned_items
+        : (parseConcatenatedMasterSkus(editingMatchedScanObj.converted_sku, 1) || []);
+    items.forEach(it => addEditSkuRow(it.sku, it.qty));
 }
 
 function closeEditModal() {
@@ -756,9 +800,17 @@ async function saveEditedOrder() {
         const rawSku = row.querySelector('.edit-sku').value.trim().toUpperCase();
         const qty = parseInt(row.querySelector('.edit-qty').value, 10) || 1;
         if (!rawSku) return;
-        const parsed = parseSingleTokenAgainstMaster(rawSku, qty);
-        if (parsed) {
-            itemMap[parsed.sku] = (itemMap[parsed.sku] || 0) + parsed.qty;
+
+        const parsedSingle = parseSingleTokenAgainstMaster(rawSku, qty);
+        if (parsedSingle) {
+            itemMap[parsedSingle.sku] = (itemMap[parsedSingle.sku] || 0) + parsedSingle.qty;
+        } else {
+            const parsedConcat = parseConcatenatedMasterSkus(rawSku, qty);
+            if (parsedConcat) {
+                parsedConcat.forEach(it => {
+                    itemMap[it.sku] = (itemMap[it.sku] || 0) + it.qty;
+                });
+            }
         }
     });
 
@@ -770,9 +822,14 @@ async function saveEditedOrder() {
 
     let newStatus = editingOrderObj.fulfillment_status;
     if (editingMatchedScanObj) {
-        const isMatch = editingMatchedScanObj.canonical_key === canonicalKey;
+        const scanCanon = getScanCanonicalKey(editingMatchedScanObj);
+        const isMatch = scanCanon === canonicalKey;
         newStatus = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
-        await db.from('scans').update({ validation_status: isMatch ? 'BENAR' : 'SALAH', cv_pt: newCv }).eq('id', editingMatchedScanObj.id);
+        await db.from('scans').update({
+            canonical_key: scanCanon,
+            validation_status: isMatch ? 'BENAR' : 'SALAH',
+            cv_pt: newCv
+        }).eq('id', editingMatchedScanObj.id);
     }
 
     await db.from('orders').update({
@@ -798,7 +855,6 @@ async function openCloseBookModal(fromStaleBanner = false) {
     const todayIso = getLocalTodayIso();
     closeBookSourceDate = selectedDate;
 
-    // Jika dibuka dari banner pergantian hari (00:00 WIB), cari tanggal terlama yang masih tersisa
     if (fromStaleBanner) {
         const { data: oldestOrder } = await db.from('orders')
             .select('session_date')
@@ -888,7 +944,6 @@ function updateCarryOverSelectedCount() {
 function downloadDailyBackupExcel() {
     const wb = XLSX.utils.book_new();
 
-    // Sheet 1: Inputan Target
     const sheetOrders = allOrders.map((o, i) => ({
         No: i + 1,
         Tanggal: o.session_date,
@@ -903,7 +958,6 @@ function downloadDailyBackupExcel() {
     }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetOrders.length ? sheetOrders : [{ Info: 'Kosong' }]), '1_Inputan_Target');
 
-    // Sheet 2: Hasil Scan Aktual
     const sheetScans = allScans.map((s, i) => ({
         No: i + 1,
         Tanggal_Scan: s.scan_date,
@@ -916,7 +970,6 @@ function downloadDailyBackupExcel() {
     }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetScans.length ? sheetScans : [{ Info: 'Kosong' }]), '2_Hasil_Scan_Aktual');
 
-    // Sheet 3: Rekap Produk Murni
     const prodMap = {};
     allOrders.forEach(o => {
         (o.raw_items || []).forEach(it => {
@@ -965,10 +1018,8 @@ async function executeDailyCloseAndCleanup() {
     btn.textContent = 'Memproses Tutup Buku...';
 
     try {
-        // 1. Download Backup Excel terlebih dahulu
         downloadDailyBackupExcel();
 
-        // 2. Pindahkan item titipan yang dicentang ke tanggal besok
         if (keepOrderIds.length > 0) {
             const { error: mvOrdErr } = await db.from('orders')
                 .update({
@@ -986,7 +1037,6 @@ async function executeDailyCloseAndCleanup() {
             if (mvScanErr) throw mvScanErr;
         }
 
-        // 3. Bersihkan semua transaksi tersisa pada tanggal srcDate (dan tanggal lebih lama jika ada)
         const { error: delOrdErr } = await db.from('orders')
             .delete()
             .lte('session_date', srcDate);
@@ -999,7 +1049,6 @@ async function executeDailyCloseAndCleanup() {
 
         closeCloseBookModal();
 
-        // Arahkan date picker ke hari ini / tanggal aktif terbaru
         const todayIso = getLocalTodayIso();
         document.getElementById('sessionDatePicker').value = todayIso;
         await reloadDashboard();
