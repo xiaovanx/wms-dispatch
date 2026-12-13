@@ -32,7 +32,6 @@ function getMasterSkuList() {
         .map(s => String(s).trim().toUpperCase())
         .filter(Boolean);
 
-    // Urutkan dari yang terpanjang ke terpendek agar "HL100" dicek sebelum "HL10", "XYZT" sebelum "XYZ"
     return merged.sort((a, b) => b.length - a.length);
 }
 
@@ -102,7 +101,6 @@ function standardizeCourierName(rawCourier) {
     return c;
 }
 
-// Memecah satu baris CSV/TSV dengan aman (menghormati tanda kutip "...")
 function splitDelimitedLine(line, delimiter) {
     const result = [];
     let current = '';
@@ -127,10 +125,6 @@ function splitDelimitedLine(line, delimiter) {
     return result;
 }
 
-// =====================================================================
-// UNIVERSAL FLEXIBLE PARSER (Bisa baca Excel TikTok/Tokopedia/Shopee/Lazada
-// maupun paste bebas dengan posisi kolom apa pun, bahkan tanpa header!)
-// =====================================================================
 function parseSpreadsheetText(rawText, sourceType, defaultCv) {
     const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
     if (lines.length === 0) {
@@ -267,7 +261,7 @@ function buildConvertedSkuLabel(itemsArr) {
 }
 
 // Kunci kanonik TIDAK TERGANTUNG URUTAN (Order-Insensitive):
-// Baik "XYZT1XYZN1" maupun "XYZN1XYZT1" akan menghasilkan kunci kanonik yang sama persis: "XYZN:1|XYZT:1"
+// "XYZT1XYZN1" dan "XYZN1XYZT1" menghasilkan kunci identik: "XYZN:1|XYZT:1"
 function buildCanonicalKey(itemsArr) {
     const summed = {};
     (itemsArr || []).forEach(it => {
@@ -283,17 +277,16 @@ function buildCanonicalKey(itemsArr) {
         .join('|');
 }
 
-// Memecah string gabungan rapat tanpa pemisah seperti "XYZT1XYZN1" atau "XYZN1XYZT1" atau "HL503JLP1"
+// Memecah string gabungan rapat tanpa pemisah seperti "XYZT1XYZN1" atau "XYZN1XYZT1"
 function parseConcatenatedMasterSkus(concatStr, multiplierQty = 1) {
     let remaining = normalizePdfHomoglyphs(String(concatStr || '').replace(/\s+/g, '').toUpperCase());
     if (!remaining) return null;
 
-    // Terapkan alias lebih dulu (misal XYZB -> XYZN)
     for (const [aliasKey, targetVal] of Object.entries(SKU_ALIASES)) {
         remaining = remaining.split(aliasKey).join(targetVal);
     }
 
-    const masters = getMasterSkuList(); // Sudah urut dari terpanjang ke terpendek
+    const masters = getMasterSkuList();
     const merged = {};
     let safety = 0;
 
@@ -327,7 +320,6 @@ function parseConcatenatedMasterSkus(concatStr, multiplierQty = 1) {
     return Object.keys(merged).map(sku => ({ sku, qty: merged[sku] }));
 }
 
-// Menghitung canonical_key dari record scan (mendukung scanned_items array maupun converted_sku rapat seperti "XYZN1XYZT1")
 function getScanCanonicalKey(scanRow) {
     if (!scanRow) return '';
     if (Array.isArray(scanRow.scanned_items) && scanRow.scanned_items.length > 0) {
@@ -353,12 +345,10 @@ function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
 
     const masters = getMasterSkuList();
 
-    // 1. Cocok persis dengan Master SKU Utama (misal "XYZT", "XYZN", "BBLS", "HL50")
     if (masters.includes(clean)) {
         return { sku: clean, qty: multiplierQty };
     }
 
-    // 2. Pola Promo Kurung: [MASTER](A+B), misal HL50(2+1) -> HL50 qty 3
     const promoParenMatch = clean.match(/^([A-Z0-9]+)\((\d+(?:\+\d+)+)\)$/);
     if (promoParenMatch && masters.includes(promoParenMatch[1])) {
         const sumQty = promoParenMatch[2].split('+').reduce((acc, n) => acc + (parseInt(n, 10) || 0), 0);
@@ -367,14 +357,12 @@ function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
         }
     }
 
-    // 3. Pola Strip Angka: [MASTER]-[ANGKA], misal JLP-1 -> JLP qty 1
     const dashQtyMatch = clean.match(/^([A-Z0-9]+)-(\d+)$/);
     if (dashQtyMatch && masters.includes(dashQtyMatch[1])) {
         const q = parseInt(dashQtyMatch[2], 10) || 1;
         return { sku: dashQtyMatch[1], qty: q * multiplierQty };
     }
 
-    // 4. Awalan Master SKU Utama diikuti angka langsung di belakangnya, misal HL503 -> HL50 qty 3
     for (const master of masters) {
         if (clean.startsWith(master)) {
             const remainder = clean.slice(master.length);
@@ -392,7 +380,6 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
     const cleanCode = normalizePdfHomoglyphs(String(rawSku || '').trim().toUpperCase());
     const multiplierQty = parseInt(qtyVal, 10) || 1;
 
-    // Prioritas 1: Kamus Paket kustom di Supabase
     if (dict && dict[cleanCode] && Array.isArray(dict[cleanCode].mapped_items)) {
         const merged = {};
         dict[cleanCode].mapped_items.forEach(it => {
@@ -404,13 +391,11 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
         return { resolved: true, items };
     }
 
-    // Prioritas 2: Master SKU Utama tunggal + Smart Formula ((2+1), -1, dll.)
     const directMaster = parseSingleTokenAgainstMaster(cleanCode, multiplierQty);
     if (directMaster) {
         return { resolved: true, items: [directMaster] };
     }
 
-    // Prioritas 3: Gabungan paket dipisah '+' atau '-', misal "XYZT-XYZN", "BBLS-XYZT", "XYZ-XYZT"
     if (/^[A-Z0-9()]+(?:\s*[+-]\s*[A-Z0-9()]+)+$/.test(cleanCode)) {
         const parts = cleanCode.split(/\s*[+-]\s*/).filter(Boolean);
         const merged = {};
@@ -431,7 +416,6 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
         }
     }
 
-    // Prioritas 4: Gabungan SKU rapat tanpa tanda '+' maupun '-', misal "XYZT1XYZN1" atau "XYZN1XYZT1"
     const concatItems = parseConcatenatedMasterSkus(cleanCode, multiplierQty);
     if (concatItems) {
         return { resolved: true, items: concatItems };
@@ -452,217 +436,244 @@ async function processPasteInput(sourceType) {
     const rawText = textEl.value.trim();
     if (!rawText) return alert('Data masih kosong!');
 
-    let rawRecords = [];
+    const activeBtn = document.activeElement && document.activeElement.tagName === 'BUTTON' ? document.activeElement : null;
+    const origBtnText = activeBtn ? activeBtn.textContent : '';
+    if (activeBtn) {
+        activeBtn.disabled = true;
+        activeBtn.textContent = '⏳ Menyimpan ke database...';
+    }
+
     try {
-        rawRecords = parseSpreadsheetText(rawText, sourceType, defaultCv);
-    } catch (err) {
-        return alert(err.message);
-    }
-
-    if (rawRecords.length === 0) {
-        return alert('Tidak ditemukan baris data valid di bawah header.');
-    }
-
-    // ATOMIC PACKET VALIDATION
-    const rawGrouped = {};
-    const unknownCodes = new Set();
-
-    rawRecords.forEach(rec => {
-        const key = rec.packet_key;
-        if (!rawGrouped[key]) {
-            rawGrouped[key] = {
-                awb: rec.awb,
-                orderNumbers: new Set(),
-                ekspedisi: rec.ekspedisi,
-                rawEkspedisi: rec.raw_ekspedisi,
-                cv_pt: rec.cv_pt,
-                destination_city: rec.destination_city,
-                source: sourceType,
-                itemMap: {},
-                hasUnknown: false
-            };
-        }
-
-        if (rec.order_number) rawGrouped[key].orderNumbers.add(rec.order_number);
-        if (!rawGrouped[key].destination_city && rec.destination_city) {
-            rawGrouped[key].destination_city = rec.destination_city;
-        }
-
-        const resolved = resolveSkuWithDictionarySmart(rec.raw_sku, rec.qty, skuMappingsDict);
-        if (!resolved.resolved) {
-            unknownCodes.add(resolved.unknownCode);
-            rawGrouped[key].hasUnknown = true;
+        let rawRecords = [];
+        try {
+            rawRecords = parseSpreadsheetText(rawText, sourceType, defaultCv);
+        } catch (err) {
+            alert(err.message);
             return;
         }
 
-        resolved.items.forEach(it => {
-            const normSku = normalizeMasterSkuCode(it.sku);
-            rawGrouped[key].itemMap[normSku] = (rawGrouped[key].itemMap[normSku] || 0) + it.qty;
-        });
-    });
-
-    const groupedByPacket = {};
-    Object.keys(rawGrouped).forEach(k => {
-        if (!rawGrouped[k].hasUnknown) {
-            groupedByPacket[k] = rawGrouped[k];
-        }
-    });
-
-    if (unknownCodes.size > 0) {
-        const listStr = Array.from(unknownCodes).join(', ');
-        pendingUnresolvedRows = { sourceType, defaultCv, rawText };
-        const listEl = document.getElementById('unknownSkuList');
-        const bannerEl = document.getElementById('unknownSkuBanner');
-        if (listEl) listEl.textContent = listStr;
-        if (bannerEl) bannerEl.classList.remove('hidden');
-
-        if (Object.keys(groupedByPacket).length === 0) {
-            const goRegister = confirm(`Ditemukan kode SKU baru yang belum terdaftar:\n\n[ ${listStr} ]\n\nKlik OK untuk mendaftarkan kode SKU tersebut sekarang.`);
-            if (goRegister) openQuickSkuRegister();
+        if (rawRecords.length === 0) {
+            alert('Tidak ditemukan baris data valid di bawah header.');
             return;
-        } else {
-            alert(`Sebagian resi ditahan utuh karena memiliki kode SKU baru yang belum terdaftar:\n[ ${listStr} ]\n\nResi yang semua SKU-nya sudah dikenal akan disimpan sekarang.`);
         }
-    } else {
-        const bannerEl = document.getElementById('unknownSkuBanner');
-        if (bannerEl) bannerEl.classList.add('hidden');
-    }
 
-    const packetKeys = Object.keys(groupedByPacket);
-    if (packetKeys.length === 0) return;
+        const rawGrouped = {};
+        const unknownCodes = new Set();
 
-    const existingMap = {};
-    allOrders.forEach(o => { existingMap[o.awb] = o; });
-
-    const scansTodayMap = {};
-    allScans.forEach(s => { scansTodayMap[s.awb] = s; });
-
-    const { data: yesterdayPreScans } = await db.from('scans')
-        .select('*')
-        .lt('scan_date', selectedDate)
-        .eq('validation_status', 'KIRIM_DULUAN');
-    const preDispatchMap = {};
-    (yesterdayPreScans || []).forEach(ps => { preDispatchMap[ps.awb] = ps; });
-
-    let countInserted = 0, countSkipped = 0, countRevised = 0, countLockedSkipped = 0;
-    const toInsert = [];
-
-    for (const key of packetKeys) {
-        const g = groupedByPacket[key];
-        const itemsArr = Object.keys(g.itemMap).map(sku => ({
-            sku,
-            qty: g.itemMap[sku],
-            raw_courier: g.rawEkspedisi
-        }));
-        const convertedSku = buildConvertedSkuLabel(itemsArr);
-        const canonicalKey = buildCanonicalKey(itemsArr);
-        const combinedOrderNo = Array.from(g.orderNumbers).join(', ');
-        const existing = existingMap[g.awb];
-
-        if (existing) {
-            if (existing.is_locked) { countLockedSkipped++; continue; }
-
-            if (existing.canonical_key === canonicalKey && existing.cv_pt === g.cv_pt && existing.ekspedisi === g.ekspedisi) {
-                if (existing.source !== 'ANA' && sourceType === 'ANA') {
-                    await db.from('orders').update({
-                        source: 'ANA',
-                        order_number: combinedOrderNo || existing.order_number,
-                        revision_note: 'Sinkron dari Ana (Eks-Instan/Kilat)'
-                    }).eq('id', existing.id);
-                }
-                countSkipped++;
-                continue;
+        rawRecords.forEach(rec => {
+            const key = rec.packet_key;
+            if (!rawGrouped[key]) {
+                rawGrouped[key] = {
+                    awb: rec.awb,
+                    orderNumbers: new Set(),
+                    ekspedisi: rec.ekspedisi,
+                    rawEkspedisi: rec.raw_ekspedisi,
+                    cv_pt: rec.cv_pt,
+                    destination_city: rec.destination_city,
+                    source: sourceType,
+                    itemMap: {},
+                    hasUnknown: false
+                };
             }
 
-            const revNote = `Awal: ${existing.converted_sku} -> Revisi (${sourceType}): ${convertedSku}`;
-            const todayScan = scansTodayMap[g.awb];
-            let newStatus = existing.fulfillment_status;
-            if (todayScan) {
-                const scanCanon = getScanCanonicalKey(todayScan);
-                const isMatch = scanCanon === canonicalKey;
-                newStatus = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
-                await db.from('scans').update({
-                    canonical_key: scanCanon,
-                    validation_status: isMatch ? 'BENAR' : 'SALAH',
-                    cv_pt: g.cv_pt
-                }).eq('id', todayScan.id);
+            if (rec.order_number) rawGrouped[key].orderNumbers.add(rec.order_number);
+            if (!rawGrouped[key].destination_city && rec.destination_city) {
+                rawGrouped[key].destination_city = rec.destination_city;
             }
 
-            await db.from('orders').update({
-                raw_items: itemsArr,
-                converted_sku: convertedSku,
-                canonical_key: canonicalKey,
-                cv_pt: g.cv_pt,
-                ekspedisi: g.ekspedisi,
-                order_number: combinedOrderNo || existing.order_number,
-                destination_city: g.destination_city || existing.destination_city,
-                source: sourceType,
-                is_revised: true,
-                revision_note: revNote,
-                fulfillment_status: newStatus,
-                updated_at: new Date().toISOString()
-            }).eq('id', existing.id);
-            countRevised++;
-        } else {
-            const todayScan = scansTodayMap[g.awb];
-            const preScan = preDispatchMap[g.awb];
-            let status = 'BELUM', isPreMatched = false, actualScanDate = null;
-
-            if (todayScan) {
-                const scanCanon = getScanCanonicalKey(todayScan);
-                const isMatch = scanCanon === canonicalKey;
-                status = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
-                actualScanDate = todayScan.scan_date;
-                await db.from('scans').update({
-                    canonical_key: scanCanon,
-                    validation_status: isMatch ? 'BENAR' : 'SALAH',
-                    cv_pt: g.cv_pt
-                }).eq('id', todayScan.id);
-            } else if (preScan && getScanCanonicalKey(preScan) === canonicalKey) {
-                status = 'TERPENUHI';
-                isPreMatched = true;
-                actualScanDate = preScan.scan_date;
-                await db.from('scans').update({
-                    canonical_key: canonicalKey,
-                    validation_status: 'BENAR',
-                    cv_pt: g.cv_pt
-                }).eq('id', preScan.id);
+            const resolved = resolveSkuWithDictionarySmart(rec.raw_sku, rec.qty, skuMappingsDict);
+            if (!resolved.resolved) {
+                unknownCodes.add(resolved.unknownCode);
+                rawGrouped[key].hasUnknown = true;
+                return;
             }
 
-            toInsert.push({
-                session_date: selectedDate,
-                awb: g.awb,
-                order_number: combinedOrderNo,
-                cv_pt: g.cv_pt,
-                ekspedisi: g.ekspedisi,
-                source: sourceType,
-                raw_items: itemsArr,
-                converted_sku: convertedSku,
-                canonical_key: canonicalKey,
-                fulfillment_status: status,
-                is_pre_dispatch_matched: isPreMatched,
-                actual_scan_date: actualScanDate,
-                destination_city: g.destination_city
+            resolved.items.forEach(it => {
+                const normSku = normalizeMasterSkuCode(it.sku);
+                rawGrouped[key].itemMap[normSku] = (rawGrouped[key].itemMap[normSku] || 0) + it.qty;
             });
-            countInserted++;
+        });
+
+        const groupedByPacket = {};
+        Object.keys(rawGrouped).forEach(k => {
+            if (!rawGrouped[k].hasUnknown) {
+                groupedByPacket[k] = rawGrouped[k];
+            }
+        });
+
+        if (unknownCodes.size > 0) {
+            const listStr = Array.from(unknownCodes).join(', ');
+            pendingUnresolvedRows = { sourceType, defaultCv, rawText };
+            const listEl = document.getElementById('unknownSkuList');
+            const bannerEl = document.getElementById('unknownSkuBanner');
+            if (listEl) listEl.textContent = listStr;
+            if (bannerEl) bannerEl.classList.remove('hidden');
+
+            if (Object.keys(groupedByPacket).length === 0) {
+                const goRegister = confirm(`Ditemukan kode SKU baru yang belum terdaftar:\n\n[ ${listStr} ]\n\nKlik OK untuk mendaftarkan kode SKU tersebut sekarang.`);
+                if (goRegister) openQuickSkuRegister();
+                return;
+            } else {
+                alert(`Sebagian resi ditahan utuh karena memiliki kode SKU baru yang belum terdaftar:\n[ ${listStr} ]\n\nResi yang semua SKU-nya sudah dikenal akan disimpan sekarang.`);
+            }
+        } else {
+            const bannerEl = document.getElementById('unknownSkuBanner');
+            if (bannerEl) bannerEl.classList.add('hidden');
+        }
+
+        const packetKeys = Object.keys(groupedByPacket);
+        if (packetKeys.length === 0) return;
+
+        const existingMap = {};
+        allOrders.forEach(o => { existingMap[o.awb] = o; });
+
+        const scansTodayMap = {};
+        allScans.forEach(s => { scansTodayMap[s.awb] = s; });
+
+        const { data: yesterdayPreScans } = await db.from('scans')
+            .select('*')
+            .lt('scan_date', selectedDate)
+            .eq('validation_status', 'KIRIM_DULUAN');
+        const preDispatchMap = {};
+        (yesterdayPreScans || []).forEach(ps => { preDispatchMap[ps.awb] = ps; });
+
+        let countInserted = 0, countSkipped = 0, countRevised = 0, countLockedSkipped = 0;
+        const toInsert = [];
+
+        for (const key of packetKeys) {
+            const g = groupedByPacket[key];
+            const itemsArr = Object.keys(g.itemMap).map(sku => ({
+                sku,
+                qty: g.itemMap[sku],
+                raw_courier: g.rawEkspedisi
+            }));
+            const convertedSku = buildConvertedSkuLabel(itemsArr);
+            const canonicalKey = buildCanonicalKey(itemsArr);
+            const combinedOrderNo = Array.from(g.orderNumbers).join(', ');
+            const existing = existingMap[g.awb];
+
+            if (existing) {
+                if (existing.is_locked) { countLockedSkipped++; continue; }
+
+                if (existing.canonical_key === canonicalKey && existing.cv_pt === g.cv_pt && existing.ekspedisi === g.ekspedisi) {
+                    if (existing.source !== 'ANA' && sourceType === 'ANA') {
+                        await db.from('orders').update({
+                            source: 'ANA',
+                            order_number: combinedOrderNo || existing.order_number,
+                            revision_note: 'Sinkron dari Ana (Eks-Instan/Kilat)'
+                        }).eq('id', existing.id);
+                    }
+                    countSkipped++;
+                    continue;
+                }
+
+                const revNote = `Awal: ${existing.converted_sku} -> Revisi (${sourceType}): ${convertedSku}`;
+                const todayScan = scansTodayMap[g.awb];
+                let newStatus = existing.fulfillment_status;
+                if (todayScan) {
+                    const scanCanon = getScanCanonicalKey(todayScan);
+                    const isMatch = scanCanon === canonicalKey;
+                    newStatus = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
+                    await db.from('scans').update({
+                        canonical_key: scanCanon,
+                        validation_status: isMatch ? 'BENAR' : 'SALAH',
+                        cv_pt: g.cv_pt
+                    }).eq('id', todayScan.id);
+                }
+
+                await db.from('orders').update({
+                    raw_items: itemsArr,
+                    converted_sku: convertedSku,
+                    canonical_key: canonicalKey,
+                    cv_pt: g.cv_pt,
+                    ekspedisi: g.ekspedisi,
+                    order_number: combinedOrderNo || existing.order_number,
+                    destination_city: g.destination_city || existing.destination_city,
+                    source: sourceType,
+                    is_revised: true,
+                    revision_note: revNote,
+                    fulfillment_status: newStatus,
+                    updated_at: new Date().toISOString()
+                }).eq('id', existing.id);
+                countRevised++;
+            } else {
+                const todayScan = scansTodayMap[g.awb];
+                const preScan = preDispatchMap[g.awb];
+                let status = 'BELUM', isPreMatched = false, actualScanDate = null;
+
+                if (todayScan) {
+                    const scanCanon = getScanCanonicalKey(todayScan);
+                    const isMatch = scanCanon === canonicalKey;
+                    status = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
+                    actualScanDate = todayScan.scan_date;
+                    await db.from('scans').update({
+                        canonical_key: scanCanon,
+                        validation_status: isMatch ? 'BENAR' : 'SALAH',
+                        cv_pt: g.cv_pt
+                    }).eq('id', todayScan.id);
+                } else if (preScan && getScanCanonicalKey(preScan) === canonicalKey) {
+                    status = 'TERPENUHI';
+                    isPreMatched = true;
+                    actualScanDate = preScan.scan_date;
+                    await db.from('scans').update({
+                        canonical_key: canonicalKey,
+                        validation_status: 'BENAR',
+                        cv_pt: g.cv_pt
+                    }).eq('id', preScan.id);
+                }
+
+                toInsert.push({
+                    session_date: selectedDate,
+                    awb: g.awb,
+                    order_number: combinedOrderNo,
+                    cv_pt: g.cv_pt,
+                    ekspedisi: g.ekspedisi,
+                    source: sourceType,
+                    raw_items: itemsArr,
+                    converted_sku: convertedSku,
+                    canonical_key: canonicalKey,
+                    fulfillment_status: status,
+                    is_pre_dispatch_matched: isPreMatched,
+                    actual_scan_date: actualScanDate,
+                    destination_city: g.destination_city
+                });
+                countInserted++;
+            }
+        }
+
+        if (toInsert.length > 0) {
+            for (let i = 0; i < toInsert.length; i += 500) {
+                const { error: insertErr } = await db.from('orders').insert(toInsert.slice(i, i + 500));
+                if (insertErr) {
+                    alert('Gagal menyimpan ke database:\n' + insertErr.message);
+                    return;
+                }
+            }
+        }
+
+        if (unknownCodes.size === 0) {
+            textEl.value = '';
+            const sumEl = document.getElementById('pdfExtractionSummary');
+            if (sumEl && sourceType === 'INSTAN_PDF') sumEl.textContent = 'Pilih satu atau beberapa file PDF label';
+        }
+
+        const summaryMsg = `✅ Berhasil Memproses Inputan ${sourceType}!\n• ${countInserted} Resi Baru ditambahkan\n• ${countRevised} Resi Direvisi\n• ${countSkipped} Identik dilewati\n• ${countLockedSkipped} Terkunci (🔒)`;
+
+        if (typeof showAdminToast === 'function') {
+            showAdminToast(summaryMsg, 'success');
+        }
+
+        switchTab('tabMonitor');
+        await reloadDashboard();
+        alert(summaryMsg);
+    } catch (unexpectedErr) {
+        alert('Terjadi kesalahan saat memproses inputan: ' + unexpectedErr.message);
+    } finally {
+        if (activeBtn) {
+            activeBtn.disabled = false;
+            activeBtn.textContent = origBtnText;
         }
     }
-
-    if (toInsert.length > 0) {
-        for (let i = 0; i < toInsert.length; i += 500) {
-            const { error: insertErr } = await db.from('orders').insert(toInsert.slice(i, i + 500));
-            if (insertErr) return alert('Gagal menyimpan ke database:\n' + insertErr.message);
-        }
-    }
-
-    if (unknownCodes.size === 0) {
-        textEl.value = '';
-        const sumEl = document.getElementById('pdfExtractionSummary');
-        if (sumEl && sourceType === 'INSTAN_PDF') sumEl.textContent = 'Pilih satu atau beberapa file PDF label';
-    }
-    await reloadDashboard();
-    switchTab('tabMonitor');
-    alert(`Selesai memproses ${sourceType}:\n• ${countInserted} Resi Unik ditambahkan\n• ${countSkipped} Identik dilewati\n• ${countRevised} Revisi\n• ${countLockedSkipped} Terkunci (🔒)`);
 }
 
 function handleExcelUpload(event, targetTextareaId) {
@@ -673,6 +684,9 @@ function handleExcelUpload(event, targetTextareaId) {
         const wb = XLSX.read(e.target.result, { type: 'array' });
         const ws = wb.Sheets[wb.SheetNames[0]];
         document.getElementById(targetTextareaId).value = XLSX.utils.sheet_to_csv(ws, { FS: '\t', raw: false });
+        if (typeof showAdminToast === 'function') {
+            showAdminToast(`📄 File "${file.name}" berhasil dibaca. Klik tombol Proses untuk menyimpan.`);
+        }
     };
     reader.readAsArrayBuffer(file);
 }
