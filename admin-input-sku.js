@@ -1,7 +1,8 @@
 // =====================================================================
 // admin-input-sku.js
 // Universal Flexible Spreadsheet/Excel/Paste Parser (Semua Marketplace),
-// Master SKU Utama (Sync Supabase), Smart Formula Parser, & Kamus SKU
+// Master SKU Utama (Sync Supabase), Smart Formula Parser,
+// Canonical Key Order-Insensitive (XYZT1XYZN1 == XYZN1XYZT1), & Kamus SKU
 // =====================================================================
 
 const DEFAULT_MASTER_SKUS = [
@@ -31,7 +32,7 @@ function getMasterSkuList() {
         .map(s => String(s).trim().toUpperCase())
         .filter(Boolean);
 
-    // Urutkan dari yang terpanjang ke terpendek agar "HL100" dicek sebelum "HL10"
+    // Urutkan dari yang terpanjang ke terpendek agar "HL100" dicek sebelum "HL10", "XYZT" sebelum "XYZ"
     return merged.sort((a, b) => b.length - a.length);
 }
 
@@ -136,7 +137,6 @@ function parseSpreadsheetText(rawText, sourceType, defaultCv) {
         throw new Error('Data masih kosong.');
     }
 
-    // Deteksi pemisah kolom dari 5 baris pertama
     const sampleBlock = lines.slice(0, 5).join('\n');
     const delimiter = sampleBlock.includes('\t') ? '\t' : (sampleBlock.includes(';') ? ';' : ',');
 
@@ -149,12 +149,10 @@ function parseSpreadsheetText(rawText, sourceType, defaultCv) {
     const CITY_HEADER_KEYS = ['alamat', 'kota', 'kabupaten', 'recipient city', 'city', 'town', 'district', 'tujuan', 'penerima'];
 
     const matchColIndex = (headersArr, keywords) => {
-        // Prioritas 1: kecocokan persis (exact match)
         for (const k of keywords) {
             const exactIdx = headersArr.findIndex(h => h === k);
             if (exactIdx !== -1) return exactIdx;
         }
-        // Prioritas 2: kecocokan sebagian (includes), hindari tertukar "sku unit original price" dengan "sku"
         for (const k of keywords) {
             const partialIdx = headersArr.findIndex(h => {
                 if (k === 'sku' && (h.includes('price') || h.includes('subtotal') || h.includes('discount') || h.includes('name'))) {
@@ -167,7 +165,6 @@ function parseSpreadsheetText(rawText, sourceType, defaultCv) {
         return -1;
     };
 
-    // Cari baris Header di 10 baris teratas (mengatasi file export marketplace yang baris 1-nya berisi deskripsi)
     let headerRowIdx = -1;
     let idxAwb = -1, idxSku = -1, idxQty = -1, idxEksp = -1, idxOrderNo = -1, idxCv = -1, idxCity = -1;
 
@@ -192,14 +189,12 @@ function parseSpreadsheetText(rawText, sourceType, defaultCv) {
     const records = [];
     let startDataRow = headerRowIdx !== -1 ? headerRowIdx + 1 : 0;
 
-    // MODE FALLBACK TANPA HEADER: Jika user langsung paste baris data tanpa header
     if (headerRowIdx === -1) {
         const firstCols = splitDelimitedLine(lines[0], delimiter);
         if (firstCols.length < 2) {
             throw new Error('Format tidak dikenali. Pastikan minimal terdapat kolom Resi (Tracking ID) dan SKU.');
         }
 
-        // Tebak posisi kolom berdasarkan pola isi baris pertama
         firstCols.forEach((val, idx) => {
             const up = val.toUpperCase().trim();
             if (idxOrderNo === -1 && /^\d{14,22}$/.test(up)) {
@@ -225,7 +220,6 @@ function parseSpreadsheetText(rawText, sourceType, defaultCv) {
         const rawAwbVal = (cols[idxAwb] || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
         const rawSkuVal = (cols[idxSku] || '').toUpperCase().trim();
 
-        // Lewati baris kosong atau baris sub-deskripsi
         if (!rawAwbVal || !rawSkuVal) continue;
         if (rawAwbVal === 'TRACKINGID' || rawAwbVal === 'RESI' || rawSkuVal === 'SELLERSKU') continue;
 
@@ -267,16 +261,83 @@ function parseSpreadsheetText(rawText, sourceType, defaultCv) {
     return records;
 }
 
+// Gabungkan langsung tanpa tanda '+' maupun spasi: contoh [{sku:'XYZT', qty:1}, {sku:'XYZN', qty:1}] -> "XYZT1XYZN1"
 function buildConvertedSkuLabel(itemsArr) {
-    return itemsArr.map(it => `${normalizeMasterSkuCode(it.sku)}${it.qty}`).join(' + ');
+    return itemsArr.map(it => `${normalizeMasterSkuCode(it.sku)}${it.qty}`).join('');
 }
 
+// Kunci kanonik TIDAK TERGANTUNG URUTAN (Order-Insensitive):
+// Baik "XYZT1XYZN1" maupun "XYZN1XYZT1" akan menghasilkan kunci kanonik yang sama persis: "XYZN:1|XYZT:1"
 function buildCanonicalKey(itemsArr) {
-    return [...itemsArr]
-        .map(it => ({ sku: normalizeMasterSkuCode(it.sku), qty: it.qty }))
-        .sort((a, b) => a.sku.localeCompare(b.sku))
-        .map(it => `${it.sku}:${it.qty}`)
+    const summed = {};
+    (itemsArr || []).forEach(it => {
+        const s = normalizeMasterSkuCode(it.sku);
+        const q = parseInt(it.qty, 10) || 0;
+        if (s && q > 0) {
+            summed[s] = (summed[s] || 0) + q;
+        }
+    });
+    return Object.keys(summed)
+        .sort((a, b) => a.localeCompare(b))
+        .map(sku => `${sku}:${summed[sku]}`)
         .join('|');
+}
+
+// Memecah string gabungan rapat tanpa pemisah seperti "XYZT1XYZN1" atau "XYZN1XYZT1" atau "HL503JLP1"
+function parseConcatenatedMasterSkus(concatStr, multiplierQty = 1) {
+    let remaining = normalizePdfHomoglyphs(String(concatStr || '').replace(/\s+/g, '').toUpperCase());
+    if (!remaining) return null;
+
+    // Terapkan alias lebih dulu (misal XYZB -> XYZN)
+    for (const [aliasKey, targetVal] of Object.entries(SKU_ALIASES)) {
+        remaining = remaining.split(aliasKey).join(targetVal);
+    }
+
+    const masters = getMasterSkuList(); // Sudah urut dari terpanjang ke terpendek
+    const merged = {};
+    let safety = 0;
+
+    while (remaining.length > 0 && safety < 40) {
+        safety++;
+        let matched = false;
+
+        for (const master of masters) {
+            if (remaining.startsWith(master)) {
+                const afterMaster = remaining.slice(master.length);
+                const qtyMatch = afterMaster.match(/^(\d+)/);
+                if (qtyMatch) {
+                    const q = (parseInt(qtyMatch[1], 10) || 1) * multiplierQty;
+                    merged[master] = (merged[master] || 0) + q;
+                    remaining = afterMaster.slice(qtyMatch[1].length);
+                    matched = true;
+                    break;
+                } else if (afterMaster.length === 0) {
+                    merged[master] = (merged[master] || 0) + multiplierQty;
+                    remaining = '';
+                    matched = true;
+                    break;
+                }
+            }
+        }
+
+        if (!matched) return null;
+    }
+
+    if (remaining.length > 0 || Object.keys(merged).length === 0) return null;
+    return Object.keys(merged).map(sku => ({ sku, qty: merged[sku] }));
+}
+
+// Menghitung canonical_key dari record scan (mendukung scanned_items array maupun converted_sku rapat seperti "XYZN1XYZT1")
+function getScanCanonicalKey(scanRow) {
+    if (!scanRow) return '';
+    if (Array.isArray(scanRow.scanned_items) && scanRow.scanned_items.length > 0) {
+        return buildCanonicalKey(scanRow.scanned_items);
+    }
+    if (scanRow.converted_sku) {
+        const parsed = parseConcatenatedMasterSkus(scanRow.converted_sku, 1);
+        if (parsed) return buildCanonicalKey(parsed);
+    }
+    return String(scanRow.canonical_key || '').trim();
 }
 
 function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
@@ -343,7 +404,7 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
         return { resolved: true, items };
     }
 
-    // Prioritas 2: Master SKU Utama + Smart Formula
+    // Prioritas 2: Master SKU Utama tunggal + Smart Formula ((2+1), -1, dll.)
     const directMaster = parseSingleTokenAgainstMaster(cleanCode, multiplierQty);
     if (directMaster) {
         return { resolved: true, items: [directMaster] };
@@ -368,6 +429,12 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
                 items: Object.keys(merged).map(sku => ({ sku, qty: merged[sku] }))
             };
         }
+    }
+
+    // Prioritas 4: Gabungan SKU rapat tanpa tanda '+' maupun '-', misal "XYZT1XYZN1" atau "XYZN1XYZT1"
+    const concatItems = parseConcatenatedMasterSkus(cleanCode, multiplierQty);
+    if (concatItems) {
+        return { resolved: true, items: concatItems };
     }
 
     return { resolved: false, unknownCode: cleanCode };
@@ -511,9 +578,14 @@ async function processPasteInput(sourceType) {
             const todayScan = scansTodayMap[g.awb];
             let newStatus = existing.fulfillment_status;
             if (todayScan) {
-                const isMatch = todayScan.canonical_key === canonicalKey;
+                const scanCanon = getScanCanonicalKey(todayScan);
+                const isMatch = scanCanon === canonicalKey;
                 newStatus = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
-                await db.from('scans').update({ validation_status: isMatch ? 'BENAR' : 'SALAH', cv_pt: g.cv_pt }).eq('id', todayScan.id);
+                await db.from('scans').update({
+                    canonical_key: scanCanon,
+                    validation_status: isMatch ? 'BENAR' : 'SALAH',
+                    cv_pt: g.cv_pt
+                }).eq('id', todayScan.id);
             }
 
             await db.from('orders').update({
@@ -537,15 +609,24 @@ async function processPasteInput(sourceType) {
             let status = 'BELUM', isPreMatched = false, actualScanDate = null;
 
             if (todayScan) {
-                const isMatch = todayScan.canonical_key === canonicalKey;
+                const scanCanon = getScanCanonicalKey(todayScan);
+                const isMatch = scanCanon === canonicalKey;
                 status = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
                 actualScanDate = todayScan.scan_date;
-                await db.from('scans').update({ validation_status: isMatch ? 'BENAR' : 'SALAH', cv_pt: g.cv_pt }).eq('id', todayScan.id);
-            } else if (preScan && preScan.canonical_key === canonicalKey) {
+                await db.from('scans').update({
+                    canonical_key: scanCanon,
+                    validation_status: isMatch ? 'BENAR' : 'SALAH',
+                    cv_pt: g.cv_pt
+                }).eq('id', todayScan.id);
+            } else if (preScan && getScanCanonicalKey(preScan) === canonicalKey) {
                 status = 'TERPENUHI';
                 isPreMatched = true;
                 actualScanDate = preScan.scan_date;
-                await db.from('scans').update({ validation_status: 'BENAR', cv_pt: g.cv_pt }).eq('id', preScan.id);
+                await db.from('scans').update({
+                    canonical_key: canonicalKey,
+                    validation_status: 'BENAR',
+                    cv_pt: g.cv_pt
+                }).eq('id', preScan.id);
             }
 
             toInsert.push({
@@ -591,7 +672,6 @@ function handleExcelUpload(event, targetTextareaId) {
     reader.onload = (e) => {
         const wb = XLSX.read(e.target.result, { type: 'array' });
         const ws = wb.Sheets[wb.SheetNames[0]];
-        // raw: false menjaga Order ID 18 digit tetap utuh (tidak berubah jadi 5.87E+17)
         document.getElementById(targetTextareaId).value = XLSX.utils.sheet_to_csv(ws, { FS: '\t', raw: false });
     };
     reader.readAsArrayBuffer(file);
