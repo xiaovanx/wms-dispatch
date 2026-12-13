@@ -1,6 +1,9 @@
 // =====================================================================
 // admin-pdf-parser.js
-// Parser Koordinat X/Y Presisi untuk Label PDF Tokopedia PLUS & Shopee
+// Parser Koordinat X/Y & Pemetaan Spesifik per Format Label PDF:
+// 1. Tokopedia PLUS (Nomor Order + Kode Pengambilan + Seller SKU)
+// 2. Shopee Anteraja Same Day (No. Resi + No. Pesanan + SKU)
+// 3. Shopee SPX Instant/Sameday (No. Pesanan sebagai Resi + SKU)
 // =====================================================================
 
 function normalizePdfHomoglyphs(str) {
@@ -48,33 +51,39 @@ function extractStructuredLinesFromPage(contentItems) {
     return lines;
 }
 
-// Membersihkan teks variasi yang kadang menempel pada kolom SKU Shopee (misal: "HL50(2+1) 2 GRATIS 1 HEMAT" -> "HL50(2+1)")
+// Membersihkan teks variasi yang menempel di sebelah SKU Shopee
+// Contoh: "HL50(2+1) 2 GRATIS 1 HEMAT" -> "HL50(2+1)", "JLP-1" -> "JLP-1"
 function cleanShopeeExtractedSku(rawSkuStr) {
     let s = String(rawSkuStr || '').trim().toUpperCase();
-    // Jika diawali pola SKU ber-tanda kurung seperti HL50(2+1) atau HL10(3+1), potong setelah tanda kurung tutup ')'
-    const parenMatch = s.match(/^([A-Z0-9-]+\(\d+\+\d+\))/);
+    if (!s) return '';
+
+    // 1. Jika ada pola kurung promo di akhir kode SKU seperti HL50(2+1) atau HL10(3+1)
+    const parenMatch = s.match(/^([A-Z0-9._-]+\(\d+\+\d+\))/);
     if (parenMatch) return parenMatch[1];
 
-    // Jika diawali pola SKU standar diikuti spasi dan keterangan variasi panjang
-    const spaceSplit = s.split(/\s+/);
-    if (spaceSplit.length > 1 && /^[A-Z0-9._()-]{2,20}$/.test(spaceSplit[0])) {
-        return spaceSplit[0];
+    // 2. Jika ada spasi diikuti kata-kata variasi (misal "2 GRATIS 1", "HEMAT", "PAKET", "BOTOL")
+    const firstWord = s.split(/\s+/)[0];
+    if (firstWord && /^[A-Z0-9._()-]{2,25}$/.test(firstWord)) {
+        return firstWord;
     }
+
     return s;
 }
 
-// Parser khusus halaman Tokopedia PLUS / GoSend / Grab
+// =====================================================================
+// TIPE 1: TOKOPEDIA PLUS / GOSEND / GRAB
+// =====================================================================
 function parseTokopediaPlusPage(lines, fullText, pageIndex) {
     // 1. Nomor Order -> masuk ke kolom Resi
     const orderNumMatch = fullText.match(/Nomor\s*Order\s*:\s*([A-Z0-9-]{8,25})/i)
         || fullText.match(/Order\s*ID\s*:\s*([A-Z0-9-]{8,25})/i);
     const awb = orderNumMatch ? orderNumMatch[1].trim().toUpperCase() : `TKP-${Date.now()}-${pageIndex}`;
 
-    // 2. Kode Pengambilan -> masuk ke kolom No. Pesanan (hanya kode pendek seperti OR6920)
+    // 2. Kode Pengambilan -> masuk ke kolom No. Pesanan (hanya ambil kode ORxxxx)
     let kodePengambilan = '';
-    const pickupMatch = fullText.match(/Kode\s*Pengambilan\s+([A-Z]{1,4}\s*OR\d+|OR\d+|[A-Z0-9]{4,10})(?=\s+Penerima|\s+Nomor|\s+Alamat|$)/i);
-    if (pickupMatch) {
-        kodePengambilan = pickupMatch[1].trim().toUpperCase();
+    const orMatch = fullText.match(/Kode\s*Pengambilan[\s:A-Z0-9]{0,12}?\b(OR\d{3,10})\b/i);
+    if (orMatch) {
+        kodePengambilan = orMatch[1].trim().toUpperCase();
     } else {
         const pickupLineIdx = lines.findIndex(l => /Kode\s*Pengambilan/i.test(l.text));
         if (pickupLineIdx !== -1 && lines[pickupLineIdx + 1]) {
@@ -179,19 +188,25 @@ function parseTokopediaPlusPage(lines, fullText, pageIndex) {
     }];
 }
 
-// Parser khusus halaman Shopee Instan / Sameday (SPX Express / Anteraja Same Day)
-function parseShopeeInstantPage(lines, fullText, pageIndex) {
+// =====================================================================
+// TIPE 2: SHOPEE (ANTERAJA SAME DAY & SPX EXPRESS INSTANT/SAMEDAY)
+// =====================================================================
+function parseShopeeLabelPage(lines, fullText, pageIndex) {
+    // 1. Cek No. Resi (ada di Anteraja Same Day, misal: 11004811666785)
     const noResiMatch = fullText.match(/No\.?\s*Resi\s*:\s*([A-Z0-9-]{8,25})/i);
+    // 2. Cek No. Pesanan (ada di semua label Shopee, misal: 261212NA790RDR)
     const noPesananMatch = fullText.match(/(?:No\.?\s*Pesanan|Pesanan)\s*:\s*([A-Z0-9-]{8,25})/i);
 
     const pesananCode = noPesananMatch ? noPesananMatch[1].trim().toUpperCase() : '';
+    // Jika Anteraja Same Day -> Resi = No. Resi, No. Pesanan = No. Pesanan
+    // Jika SPX Express Instant/Sameday (tanpa No. Resi) -> Resi = No. Pesanan, No. Pesanan = No. Pesanan
     const awb = noResiMatch
         ? noResiMatch[1].trim().toUpperCase()
         : (pesananCode || `SHP-${Date.now()}-${pageIndex}`);
 
     const eksp = 'INSTAN & SAMEDAY';
 
-    // Cari baris header tabel Shopee: "# | Nama Produk | SKU | Variasi | Qty"
+    // 3. Cari baris header tabel Shopee: "# | Nama Produk | SKU | Variasi | Qty"
     const headerIdx = lines.findIndex(l => /Nama\s*Produk/i.test(l.text) && /Qty/i.test(l.text));
     const results = [];
 
@@ -215,7 +230,8 @@ function parseShopeeInstantPage(lines, fullText, pageIndex) {
 
         for (let r = headerIdx + 1; r < lines.length; r++) {
             const line = lines[r];
-            if (/^(Pesan\s*:|Total\s*Qty)/i.test(line.text)) break;
+            // Berhenti saat menyentuh footer Shopee
+            if (/^(Pesan\s*:|Total\s*Qty|COD\s*:)/i.test(line.text)) break;
 
             const skuTokens = [];
             const qtyTokens = [];
@@ -225,7 +241,7 @@ function parseShopeeInstantPage(lines, fullText, pageIndex) {
 
                 if (tok.x >= xQtyCol - 15) {
                     qtyTokens.push(tok.str);
-                } else if (tok.x >= xSkuCol - 15 && tok.x < xVariasiCol - 15) {
+                } else if (tok.x >= xSkuCol - 15 && tok.x < xVariasiCol - 12) {
                     skuTokens.push(tok.str);
                 }
             });
@@ -243,6 +259,7 @@ function parseShopeeInstantPage(lines, fullText, pageIndex) {
                     orderNo: pesananCode
                 };
             } else if (currentItem && skuVal) {
+                // Gabungkan hanya jika baris berikutnya adalah lanjutan kode SKU (bukan teks variasi)
                 if (/^[A-Z0-9()._-]+$/.test(skuVal) && !/GRATIS|HEMAT|PCS|PAKET/i.test(skuVal)) {
                     currentItem.sku = cleanShopeeExtractedSku(currentItem.sku + skuVal);
                 }
@@ -254,18 +271,32 @@ function parseShopeeInstantPage(lines, fullText, pageIndex) {
 
     if (results.length > 0) return results;
 
-    // Fallback regex jika struktur tabel berbeda
-    const codeFallback = fullText.match(/\b([A-Z]{2,6}\d*(?:\(\d+\+\d+\)|-[A-Z0-9]+|\d+))\b/i);
+    // Fallback regex khusus format kode SKU seperti HL10(3+1), HL50(2+1), JLP-1
+    const codeFallback = fullText.match(/\b([A-Z]{2,6}\d*(?:\(\d+\+\d+\)|-[A-Z0-9]+))\b/i);
     return [{
         awb,
-        sku: codeFallback ? codeFallback[1].toUpperCase() : 'CEK_SKU_PDF',
+        sku: codeFallback ? codeFallback[1].toUpperCase() : 'CEK_SKU_SHP',
         qty: '1',
         eksp,
         orderNo: pesananCode
     }];
 }
 
-// Entry point utama saat user mengunggah file PDF
+// =====================================================================
+// DETEKTOR FORMAT HALAMAN PDF & ENTRY POINT UPLOAD
+// =====================================================================
+function detectPdfLabelPlatform(fullText) {
+    // 1. Shopee (baik Anteraja Same Day maupun SPX Instant/Sameday) selalu punya "Shopee" atau "Nama Produk" + "No. Pesanan" / "Pesanan:"
+    if (/Shopee|Nama\s*Produk|No\.?\s*Pesanan\s*:|Pesanan\s*:/i.test(fullText)) {
+        return 'SHOPEE';
+    }
+    // 2. Tokopedia PLUS selalu punya "tokopedia" atau "Product Name" + "Seller SKU" / "Nomor Order:"
+    if (/tokopedia|Product\s*Name|Seller\s*SKU|Nomor\s*Order\s*:/i.test(fullText)) {
+        return 'TOKOPEDIA';
+    }
+    return 'SHOPEE';
+}
+
 async function handlePdfUpload(event) {
     const files = event.target.files;
     if (!files || files.length === 0) return;
@@ -282,13 +313,10 @@ async function handlePdfUpload(event) {
             const lines = extractStructuredLinesFromPage(content.items);
             const fullText = lines.map(l => l.text).join(' ');
 
-            // Deteksi Tokopedia PLUS secara spesifik
-            const isTokopedia = (/Product\s*Name/i.test(fullText) && /Seller\s*SKU/i.test(fullText))
-                || (/Nomor\s*Order\s*:/i.test(fullText) && !/No\.?\s*Pesanan\s*:/i.test(fullText));
-
-            const parsedRows = isTokopedia
+            const platform = detectPdfLabelPlatform(fullText);
+            const parsedRows = platform === 'TOKOPEDIA'
                 ? parseTokopediaPlusPage(lines, fullText, p)
-                : parseShopeeInstantPage(lines, fullText, p);
+                : parseShopeeLabelPage(lines, fullText, p);
 
             parsedRows.forEach(row => {
                 extractedLines.push(`${row.awb}\t${row.sku}\t${row.qty}\t${row.eksp}\t${row.orderNo}`);
