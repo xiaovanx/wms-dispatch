@@ -600,61 +600,29 @@
         }
 
         document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
-        document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
             e.preventDefault();
-            const btn = e.target.querySelector('button[type="submit"]');
-            const errEl = document.getElementById('admLoginError');
-            errEl.classList.add('hidden');
-            btn.disabled = true;
-            btn.textContent = 'Memeriksa akun...';
-
-            try {
-                const email = document.getElementById('admEmail').value.trim();
-                const password = document.getElementById('admPass').value;
-                const { data, error } = await db.auth.signInWithPassword({ email, password });
-
-                if (error) {
-                    errEl.textContent = error.message;
-                    errEl.classList.remove('hidden');
-                    return;
-                }
-
-                if (data && data.user) {
-                    await onAdminLoggedIn(data.user);
-                } else {
-                    errEl.textContent = 'Login berhasil namun sesi tidak ditemukan. Coba muat ulang halaman.';
-                    errEl.classList.remove('hidden');
-                }
-            } catch (err) {
-                errEl.textContent = 'Terjadi kendala saat masuk: ' + (err.message || err);
-                errEl.classList.remove('hidden');
-            } finally {
-                btn.disabled = false;
-                btn.textContent = 'Masuk Dashboard Admin';
+            const email = document.getElementById('admEmail').value.trim();
+            const password = document.getElementById('admPass').value;
+            const { data, error } = await db.auth.signInWithPassword({ email, password });
+            if (error) {
+                const el = document.getElementById('admLoginError');
+                el.textContent = error.message;
+                el.classList.remove('hidden');
+            } else {
+                await onAdminLoggedIn(data.user);
             }
         });
 
         async function onAdminLoggedIn(user) {
             adminUser = user;
-            // Langsung tutup layar login begitu Auth berhasil agar tidak nyangkut
+            const { data: profile } = await db.from('profiles').select('username, role').eq('id', user.id).single();
+            adminName = profile ? profile.username : 'Admin';
+            document.getElementById('admNameLabel').textContent = adminName;
             document.getElementById('adminLoginBox').classList.add('hidden');
 
-            try {
-                const { data: profile } = await db.from('profiles').select('username, role').eq('id', user.id).maybeSingle();
-                adminName = (profile && profile.username) ? profile.username : (user.email ? user.email.split('@')[0] : 'Admin');
-            } catch (_) {
-                adminName = user.email ? user.email.split('@')[0] : 'Admin';
-            }
-            document.getElementById('admNameLabel').textContent = adminName;
-
-            try {
-                await loadSkuMappings();
-                await reloadDashboard();
-                setupAdminRealtime();
-            } catch (err) {
-                console.error('Gagal memuat data awal:', err);
-                alert('Berhasil masuk, namun gagal memuat data awal: ' + (err.message || err));
-            }
+            await loadSkuMappings();
+            await reloadDashboard();
+            setupAdminRealtime();
         }
 
         async function logoutAdmin() {
@@ -993,3 +961,1075 @@
                     : `Total ${awbList.length} resi dipilih untuk dihapus`;
 
             document.getElementById('deleteModalAwbPreview').textContent = awbList.join(', ');
+            document.getElementById('delScanCountBadge').textContent = matchingScans.length;
+            document.getElementById('delOrderCountBadge').textContent = matchingOrders.length;
+
+            const scanWrap = document.getElementById('deleteOptScanWrap');
+            const orderWrap = document.getElementById('deleteOptOrderWrap');
+            const scanCheck = document.getElementById('delCheckScan');
+            const orderCheck = document.getElementById('delCheckOrder');
+
+            if (matchingScans.length > 0) {
+                scanWrap.classList.remove('opacity-40', 'pointer-events-none');
+                scanCheck.disabled = false;
+                scanCheck.checked = true;
+            } else {
+                scanWrap.classList.add('opacity-40', 'pointer-events-none');
+                scanCheck.disabled = true;
+                scanCheck.checked = false;
+            }
+
+            if (matchingOrders.length > 0) {
+                orderWrap.classList.remove('opacity-40', 'pointer-events-none');
+                orderCheck.disabled = false;
+                orderCheck.checked = true;
+            } else {
+                orderWrap.classList.add('opacity-40', 'pointer-events-none');
+                orderCheck.disabled = true;
+                orderCheck.checked = false;
+            }
+
+            document.getElementById('deleteConfirmModal').classList.remove('hidden');
+        }
+
+        function closeDeleteModal() {
+            document.getElementById('deleteConfirmModal').classList.add('hidden');
+            pendingDeleteAwbs = [];
+        }
+
+        async function executeDeleteSelectedData() {
+            const delScan = document.getElementById('delCheckScan').checked;
+            const delOrder = document.getElementById('delCheckOrder').checked;
+
+            if (!delScan && !delOrder) {
+                return alert('Centang minimal salah satu opsi (Hasil Scan atau Data Inputan) yang ingin dihapus!');
+            }
+
+            const btn = document.getElementById('btnConfirmDeleteExec');
+            btn.disabled = true;
+            btn.textContent = 'Menghapus...';
+
+            try {
+                const awbs = [...pendingDeleteAwbs];
+                const scanIds = allScans.filter(s => awbs.includes(s.awb)).map(s => s.id);
+                const orderIds = allOrders.filter(o => awbs.includes(o.awb)).map(o => o.id);
+
+                if (delScan && scanIds.length > 0) {
+                    const { error: scanErr } = await db.from('scans').delete().in('id', scanIds);
+                    if (scanErr) throw scanErr;
+                }
+
+                if (delOrder && orderIds.length > 0) {
+                    const { error: ordErr } = await db.from('orders').delete().in('id', orderIds);
+                    if (ordErr) throw ordErr;
+                } else if (delScan && !delOrder && orderIds.length > 0) {
+                    // Jika hanya hasil scan yang dihapus (inputan tetap dipertahankan), kembalikan status order ke BELUM
+                    await db.from('orders').update({
+                        fulfillment_status: 'BELUM',
+                        actual_scan_date: null
+                    }).in('id', orderIds);
+                }
+
+                await db.from('audit_logs').insert({
+                    action_type: 'DELETE_RECORDS',
+                    target_awb: awbs.slice(0, 10).join(', '),
+                    details: { deleted_scans: delScan ? scanIds.length : 0, deleted_orders: delOrder ? orderIds.length : 0 },
+                    performed_by: adminName
+                });
+
+                awbs.forEach(a => selectedAwbs.delete(a));
+                closeDeleteModal();
+                await reloadDashboard();
+            } catch (err) {
+                alert('Gagal menghapus data: ' + err.message);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '🗑️ Hapus Sekarang';
+            }
+        }
+
+        // =====================================================================
+        // RENDER TABEL UTAMA (DENGAN SEARCH 2 OPSI: INPUTAN / SCAN / KEDUANYA)
+        // =====================================================================
+        function renderMonitorTable() {
+            const search = document.getElementById('searchResiInput').value.trim().toUpperCase();
+            const searchScope = document.getElementById('searchScopeSelect').value; // BOTH | INPUT | SCAN
+            const statusFilter = document.getElementById('filterStatusSelect').value;
+            const sourceFilter = document.getElementById('filterSourceSelect').value;
+
+            const scansByAwb = {};
+            allScans.forEach(s => { scansByAwb[s.awb] = s; });
+
+            const orders = getFilteredOrders();
+            const orderAwbs = new Set(orders.map(o => o.awb));
+
+            let rows = orders.map(o => ({
+                type: 'ORDER',
+                order: o,
+                scan: scansByAwb[o.awb] || null
+            }));
+
+            if (selectedCvFilter === 'ALL' && (statusFilter === 'ALL' || statusFilter === 'KIRIM_DULUAN')) {
+                allScans.forEach(s => {
+                    if (!orderAwbs.has(s.awb)) {
+                        rows.push({ type: 'PRE_DISPATCH_ONLY', order: null, scan: s });
+                    }
+                });
+            }
+
+            rows = rows.filter(r => {
+                // 1. Logika Pencarian 2 Opsi (Inputan / Hasil Scan / Keduanya)
+                if (search) {
+                    const matchInput = r.order && (
+                        (r.order.awb || '').includes(search) ||
+                        (r.order.converted_sku || '').includes(search) ||
+                        (r.order.order_number || '').includes(search) ||
+                        (r.order.ekspedisi || '').includes(search)
+                    );
+                    const matchScan = r.scan && (
+                        (r.scan.awb || '').includes(search) ||
+                        (r.scan.scanned_sku || '').includes(search) ||
+                        (r.scan.ekspedisi || '').includes(search) ||
+                        (r.scan.pic_username || '').toUpperCase().includes(search)
+                    );
+
+                    if (searchScope === 'INPUT' && !matchInput) return false;
+                    if (searchScope === 'SCAN' && !matchScan) return false;
+                    if (searchScope === 'BOTH' && !matchInput && !matchScan) return false;
+                }
+
+                // 2. Filter Sumber
+                if (sourceFilter !== 'ALL' && (!r.order || r.order.source !== sourceFilter)) return false;
+
+                // 3. Filter Status
+                if (statusFilter === 'BELUM') return r.order && r.order.fulfillment_status === 'BELUM';
+                if (statusFilter === 'TERPENUHI') return r.order && r.order.fulfillment_status === 'TERPENUHI';
+                if (statusFilter === 'CEK_ULANG') return (r.order && r.order.fulfillment_status === 'CEK_ULANG') || (r.scan && r.scan.validation_status === 'SALAH');
+                if (statusFilter === 'SALAH_EKSP') return r.order && r.scan && r.order.ekspedisi !== r.scan.ekspedisi;
+                if (statusFilter === 'REVISED') return r.order && r.order.is_revised;
+                if (statusFilter === 'KIRIM_DULUAN') return r.type === 'PRE_DISPATCH_ONLY' || (r.order && r.order.is_pre_dispatch_matched);
+                return true;
+            });
+
+            const tbody = document.getElementById('monitorTableBody');
+            if (rows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-slate-500">Tidak ada data yang sesuai filter pencarian.</td></tr>`;
+                return;
+            }
+
+            const baseEkspOptions = ['JNT', 'SPX', 'NINJA', 'JNE', 'SICEPAT', 'ANTERAJA', 'GOTO LOG', 'INSTAN & SAMEDAY', 'UMUM'];
+
+            tbody.innerHTML = rows.map((r, idx) => {
+                const rowAwb = r.order ? r.order.awb : r.scan.awb;
+                const s = r.scan;
+
+                const checkboxHtml = `<input type="checkbox" value="${rowAwb}" ${selectedAwbs.has(rowAwb) ? 'checked' : ''} onchange="toggleRowCheckbox('${rowAwb}', this.checked)" class="monitor-row-checkbox rounded cursor-pointer">`;
+
+                const renderEkspDropdown = (scanObj) => {
+                    const optsList = baseEkspOptions.includes(scanObj.ekspedisi)
+                        ? baseEkspOptions
+                        : [scanObj.ekspedisi, ...baseEkspOptions];
+                    const opts = optsList.map(e => `<option value="${e}" ${scanObj.ekspedisi === e ? 'selected' : ''}>${e}</option>`).join('');
+                    return `<select onchange="changeSingleScanEkspedisi(${scanObj.id}, this.value)" title="Ubah Ekspedisi Hasil Scan" class="bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] text-slate-200 focus:border-sky-400">${opts}</select>`;
+                };
+
+                if (r.type === 'PRE_DISPATCH_ONLY') {
+                    return `
+                        <tr class="bg-amber-500/10 hover:bg-slate-800/60">
+                            <td class="p-3 text-center">${checkboxHtml}</td>
+                            <td class="p-3 text-slate-500">${idx + 1}</td>
+                            <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">BLM INPUT</span></td>
+                            <td class="p-3 text-slate-400 italic">Menunggu inputan admin...</td>
+                            <td class="p-3 text-center"><span class="text-[11px] text-amber-300 font-semibold">Pre-Dispatch</span></td>
+                            <td class="p-3 bg-slate-900/60 font-mono space-y-1">
+                                <div class="font-bold text-slate-200 flex flex-wrap items-center gap-1.5">
+                                    <span>${s.awb}</span>
+                                    ${renderEkspDropdown(s)}
+                                </div>
+                                <div class="text-sky-300 font-bold">${s.scanned_sku}</div>
+                                <div class="text-[10px] text-slate-500">PIC: ${s.pic_username}</div>
+                            </td>
+                            <td class="p-3 bg-slate-900/60 text-center"><span class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/20 text-amber-300">TERKIRIM DULUAN</span></td>
+                            <td class="p-3 text-center">
+                                <button onclick="openSingleDeleteModal('${s.awb}')" title="Hapus Hasil Scan" class="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 px-2.5 py-1 rounded text-[11px] text-rose-300">
+                                    🗑️ Hapus
+                                </button>
+                            </td>
+                        </tr>
+                    `;
+                }
+
+                const o = r.order;
+                const isWrongEksp = s && o.ekspedisi !== s.ekspedisi;
+                const rowHighlight = isWrongEksp
+                    ? 'bg-amber-500/15'
+                    : o.is_revised
+                    ? 'bg-amber-500/10'
+                    : (o.fulfillment_status === 'CEK_ULANG' ? 'bg-rose-500/10' : 'hover:bg-slate-800/40');
+
+                const srcBadge = o.source === 'ANA' ? 'bg-slate-700 text-slate-200'
+                    : o.source === 'KILAT' ? 'bg-amber-500/20 text-amber-300'
+                    : 'bg-purple-500/20 text-purple-300';
+
+                const inputStatusBadge = o.fulfillment_status === 'TERPENUHI'
+                    ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/20 text-emerald-300">${o.is_pre_dispatch_matched ? 'Terpenuhi (Kemarin)' : 'Terpenuhi'}</span>`
+                    : o.fulfillment_status === 'CEK_ULANG'
+                    ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-500/20 text-rose-300">Cek Ulang</span>`
+                    : o.fulfillment_status === 'CARRY_OVER'
+                    ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-700 text-slate-400">Carry Over</span>`
+                    : `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-800 text-slate-400">Belum</span>`;
+
+                let scanCellHtml = `<span class="text-slate-600 italic">Menunggu scan...</span>`;
+                let scanStatusHtml = `-`;
+
+                if (s) {
+                    const isMatch = o.canonical_key === s.canonical_key;
+                    scanCellHtml = `
+                        <div class="font-bold text-slate-200 flex flex-wrap items-center gap-1.5">
+                            <span>${s.awb}</span>
+                            ${renderEkspDropdown(s)}
+                        </div>
+                        <div class="${isMatch ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${s.scanned_sku} ${s.cv_pt ? `<span class="text-[10px] text-slate-400">[${s.cv_pt}]</span>` : ''}</div>
+                        <div class="text-[10px] text-slate-500">PIC: ${s.pic_username}</div>
+                        ${isWrongEksp ? `<div class="text-[10px] text-amber-300 font-bold mt-0.5">⚠️ Salah Ekspedisi (Seharusnya: ${o.ekspedisi})</div>` : ''}
+                    `;
+                    scanStatusHtml = isMatch
+                        ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/20 text-emerald-300">BENAR</span>`
+                        : `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-500/20 text-rose-300">SALAH</span>`;
+                } else if (o.is_pre_dispatch_matched) {
+                    scanCellHtml = `<span class="text-sky-300 font-mono">${o.converted_sku} (Scan Kemarin)</span>`;
+                    scanStatusHtml = `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/20 text-emerald-300">BENAR (KMRN)</span>`;
+                }
+
+                return `
+                    <tr class="${rowHighlight}">
+                        <td class="p-3 text-center">${checkboxHtml}</td>
+                        <td class="p-3 text-slate-500">${idx + 1}</td>
+                        <td class="p-3 space-y-1">
+                            <div>
+                                <span class="px-2 py-0.5 rounded text-[10px] font-bold ${srcBadge}">${o.source}</span>
+                                ${o.is_locked ? '<span title="Terkunci Manual" class="ml-1">🔒</span>' : ''}
+                            </div>
+                            <div class="text-[11px] font-semibold text-slate-300">${o.cv_pt}</div>
+                        </td>
+                        <td class="p-3 font-mono">
+                            <div class="font-bold text-white">${o.awb} <span class="text-slate-400 font-normal">| ${o.ekspedisi}</span></div>
+                            ${o.order_number ? `<div class="text-[10px] text-slate-400">Order: ${o.order_number}</div>` : ''}
+                            <div class="text-sky-300 font-bold">${o.converted_sku}</div>
+                            ${o.revision_note ? `<div class="text-[10px] text-amber-300 mt-0.5">⚠️ ${o.revision_note}</div>` : ''}
+                        </td>
+                        <td class="p-3 text-center">${inputStatusBadge}</td>
+                        <td class="p-3 bg-slate-900/50 font-mono space-y-0.5">${scanCellHtml}</td>
+                        <td class="p-3 bg-slate-900/50 text-center">${scanStatusHtml}</td>
+                        <td class="p-3 text-center">
+                            <div class="flex items-center justify-center gap-1">
+                                <button onclick="openEditOrderModal(${o.id})" title="Edit & Kunci Order" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 rounded text-[11px] text-amber-300">
+                                    ✏️
+                                </button>
+                                <button onclick="openSingleDeleteModal('${o.awb}')" title="Hapus Inputan / Hasil Scan" class="bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 px-2 py-1 rounded text-[11px] text-rose-300">
+                                    🗑️
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        // =====================================================================
+        // PEMROSESAN INPUTAN ANA, KILAT & PDF
+        // =====================================================================
+        async function processPasteInput(sourceType) {
+            const textEl = sourceType === 'ANA' ? document.getElementById('anaPasteBox')
+                : sourceType === 'KILAT' ? document.getElementById('kilatPasteBox')
+                : document.getElementById('pdfPreviewBox');
+
+            const defaultCv = (sourceType === 'ANA' ? document.getElementById('anaDefaultCv').value
+                : sourceType === 'KILAT' ? document.getElementById('kilatDefaultCv').value
+                : document.getElementById('pdfDefaultCv').value).trim().toUpperCase() || 'AUTO';
+
+            const rawText = textEl.value.trim();
+            if (!rawText) return alert('Data masih kosong!');
+
+            let rawRecords = [];
+            try {
+                rawRecords = parseSpreadsheetText(rawText, sourceType, defaultCv);
+            } catch (err) {
+                return alert(err.message);
+            }
+
+            if (rawRecords.length === 0) {
+                return alert('Tidak ditemukan baris data di bawah header. Pastikan ada baris isi di bawah judul kolom.');
+            }
+
+            const groupedByPacket = {};
+            const unknownCodes = new Set();
+
+            rawRecords.forEach(rec => {
+                const resolved = resolveSkuWithDictionary(rec.raw_sku, rec.qty, skuMappingsDict);
+                if (!resolved.resolved) {
+                    unknownCodes.add(resolved.unknownCode);
+                    return;
+                }
+
+                const key = rec.packet_key;
+                if (!groupedByPacket[key]) {
+                    groupedByPacket[key] = {
+                        awb: rec.awb,
+                        orderNumbers: new Set(),
+                        ekspedisi: rec.ekspedisi,
+                        rawEkspedisi: rec.raw_ekspedisi,
+                        cv_pt: rec.cv_pt,
+                        destination_city: rec.destination_city,
+                        source: sourceType,
+                        itemMap: {}
+                    };
+                }
+
+                if (rec.order_number) groupedByPacket[key].orderNumbers.add(rec.order_number);
+                if (!groupedByPacket[key].destination_city && rec.destination_city) {
+                    groupedByPacket[key].destination_city = rec.destination_city;
+                }
+
+                resolved.items.forEach(it => {
+                    groupedByPacket[key].itemMap[it.sku] = (groupedByPacket[key].itemMap[it.sku] || 0) + it.qty;
+                });
+            });
+
+            if (unknownCodes.size > 0) {
+                pendingUnresolvedRows = { sourceType, defaultCv, rawText };
+                document.getElementById('unknownSkuList').textContent = Array.from(unknownCodes).join(', ');
+                document.getElementById('unknownSkuBanner').classList.remove('hidden');
+            } else {
+                document.getElementById('unknownSkuBanner').classList.add('hidden');
+            }
+
+            const packetKeys = Object.keys(groupedByPacket);
+            if (packetKeys.length === 0) return;
+
+            const existingMap = {};
+            allOrders.forEach(o => { existingMap[o.awb] = o; });
+
+            const scansTodayMap = {};
+            allScans.forEach(s => { scansTodayMap[s.awb] = s; });
+
+            const { data: yesterdayPreScans } = await db.from('scans')
+                .select('*')
+                .lt('scan_date', selectedDate)
+                .eq('validation_status', 'KIRIM_DULUAN');
+            const preDispatchMap = {};
+            (yesterdayPreScans || []).forEach(ps => { preDispatchMap[ps.awb] = ps; });
+
+            let countInserted = 0;
+            let countSkipped = 0;
+            let countRevised = 0;
+            let countLockedSkipped = 0;
+
+            const toInsert = [];
+
+            for (const key of packetKeys) {
+                const g = groupedByPacket[key];
+                const itemsArr = Object.keys(g.itemMap).map(sku => ({
+                    sku,
+                    qty: g.itemMap[sku],
+                    raw_courier: g.rawEkspedisi
+                }));
+                const convertedSku = buildConvertedSkuLabel(itemsArr);
+                const canonicalKey = buildCanonicalKey(itemsArr);
+                const combinedOrderNo = Array.from(g.orderNumbers).join(', ');
+
+                const existing = existingMap[g.awb];
+
+                if (existing) {
+                    if (existing.is_locked) {
+                        countLockedSkipped++;
+                        continue;
+                    }
+
+                    if (existing.canonical_key === canonicalKey && existing.cv_pt === g.cv_pt && existing.ekspedisi === g.ekspedisi) {
+                        if (existing.source !== 'ANA' && sourceType === 'ANA') {
+                            await db.from('orders').update({
+                                source: 'ANA',
+                                order_number: combinedOrderNo || existing.order_number,
+                                revision_note: 'Sinkron dari Ana (Eks-Instan/Kilat)'
+                            }).eq('id', existing.id);
+                        }
+                        countSkipped++;
+                        continue;
+                    }
+
+                    const revNote = `Awal: ${existing.converted_sku} -> Revisi (${sourceType}): ${convertedSku}`;
+                    const todayScan = scansTodayMap[g.awb];
+                    let newStatus = existing.fulfillment_status;
+                    if (todayScan) {
+                        const isMatch = todayScan.canonical_key === canonicalKey;
+                        newStatus = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
+                        await db.from('scans').update({
+                            validation_status: isMatch ? 'BENAR' : 'SALAH',
+                            cv_pt: g.cv_pt
+                        }).eq('id', todayScan.id);
+                    }
+
+                    await db.from('orders').update({
+                        raw_items: itemsArr,
+                        converted_sku: convertedSku,
+                        canonical_key: canonicalKey,
+                        cv_pt: g.cv_pt,
+                        ekspedisi: g.ekspedisi,
+                        order_number: combinedOrderNo || existing.order_number,
+                        destination_city: g.destination_city || existing.destination_city,
+                        source: sourceType,
+                        is_revised: true,
+                        revision_note: revNote,
+                        fulfillment_status: newStatus,
+                        updated_at: new Date().toISOString()
+                    }).eq('id', existing.id);
+
+                    countRevised++;
+                } else {
+                    const todayScan = scansTodayMap[g.awb];
+                    const preScan = preDispatchMap[g.awb];
+
+                    let status = 'BELUM';
+                    let isPreMatched = false;
+                    let actualScanDate = null;
+
+                    if (todayScan) {
+                        const isMatch = todayScan.canonical_key === canonicalKey;
+                        status = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
+                        actualScanDate = todayScan.scan_date;
+                        await db.from('scans').update({
+                            validation_status: isMatch ? 'BENAR' : 'SALAH',
+                            cv_pt: g.cv_pt
+                        }).eq('id', todayScan.id);
+                    } else if (preScan && preScan.canonical_key === canonicalKey) {
+                        status = 'TERPENUHI';
+                        isPreMatched = true;
+                        actualScanDate = preScan.scan_date;
+                        await db.from('scans').update({ validation_status: 'BENAR', cv_pt: g.cv_pt }).eq('id', preScan.id);
+                    }
+
+                    toInsert.push({
+                        session_date: selectedDate,
+                        awb: g.awb,
+                        order_number: combinedOrderNo,
+                        cv_pt: g.cv_pt,
+                        ekspedisi: g.ekspedisi,
+                        source: sourceType,
+                        raw_items: itemsArr,
+                        converted_sku: convertedSku,
+                        canonical_key: canonicalKey,
+                        fulfillment_status: status,
+                        is_pre_dispatch_matched: isPreMatched,
+                        actual_scan_date: actualScanDate,
+                        destination_city: g.destination_city
+                    });
+                    countInserted++;
+                }
+            }
+
+            if (toInsert.length > 0) {
+                for (let i = 0; i < toInsert.length; i += 500) {
+                    const chunk = toInsert.slice(i, i + 500);
+                    const { error: insertErr } = await db.from('orders').insert(chunk);
+                    if (insertErr) {
+                        console.error('Supabase Insert Error:', insertErr);
+                        return alert('Gagal menyimpan ke database Supabase:\n' + insertErr.message + '\n\nDetail: ' + (insertErr.details || '-'));
+                    }
+                }
+            }
+
+            textEl.value = '';
+            await reloadDashboard();
+            switchTab('tabMonitor');
+            alert(`Selesai memproses ${sourceType}:\n• ${countInserted} Resi/Paket Unik ditambahkan\n• ${countSkipped} Resi Identik dilewati (anti-duplikat)\n• ${countRevised} Resi Terdeteksi Revisi (ditandai)\n• ${countLockedSkipped} Resi Terkunci Manual (🔒) dilindungi`);
+        }
+
+        function handleExcelUpload(event, targetTextareaId) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const wb = XLSX.read(e.target.result, { type: 'array' });
+                const ws = wb.Sheets[wb.SheetNames[0]];
+                const tsv = XLSX.utils.sheet_to_csv(ws, { FS: '\t' });
+                document.getElementById(targetTextareaId).value = tsv;
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        async function handlePdfUpload(event) {
+            const files = event.target.files;
+            if (!files || files.length === 0) return;
+
+            let extractedLines = ['Resi\tSKU\tQty\tEkspedisi\tNo. Pesanan'];
+
+            for (const file of files) {
+                const buf = await file.arrayBuffer();
+                const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+
+                for (let p = 1; p <= pdf.numPages; p++) {
+                    const page = await pdf.getPage(p);
+                    const content = await page.getTextContent();
+                    const pageText = content.items.map(i => i.str).join(' ');
+
+                    const awbMatch = pageText.match(/(?:Resi|AWB|Tracking|No\.?\s*Pengiriman)[:\s]*([A-Z0-9-]{8,25})/i);
+                    const orderMatch = pageText.match(/(?:Pesanan|Order\s*ID|No\.?\s*Order)[:\s]*([A-Z0-9-]{8,25})/i);
+                    const ekspMatch = pageText.match(/(GOJEK|GOSEND|GRAB|SHOPEE\s*INSTANT|SHOPEESAMEDAY|ANTERAJASAMEDAY|INSTANT|SAMEDAY|SPX|JNT)/i);
+                    const skuMatch = pageText.match(/([A-Z]{2,6}(?:-\d{2,5}|\d{2,5})?)\s*(?:x|\*|Qty[:\s]*)\s*(\d+)/i);
+
+                    const awb = awbMatch ? awbMatch[1].toUpperCase() : '';
+                    const orderNo = orderMatch ? orderMatch[1].toUpperCase() : `PDF-${Date.now()}-${p}`;
+                    const eksp = ekspMatch ? ekspMatch[1].toUpperCase() : 'INSTAN';
+                    const sku = skuMatch ? skuMatch[1].toUpperCase() : 'CEK_SKU_PDF';
+                    const qty = skuMatch ? skuMatch[2] : '1';
+
+                    extractedLines.push(`${awb}\t${sku}\t${qty}\t${eksp}\t${orderNo}`);
+                }
+            }
+
+            document.getElementById('pdfPreviewBox').value = extractedLines.join('\n');
+        }
+
+        async function loadSkuMappings() {
+            const { data } = await db.from('sku_mappings').select('*').order('raw_code', { ascending: true });
+            skuMappingsDict = {};
+            (data || []).forEach(m => { skuMappingsDict[m.raw_code] = m; });
+            renderSkuMappingTable();
+        }
+
+        function renderSkuMappingTable() {
+            const tbody = document.getElementById('skuMappingTableBody');
+            const keys = Object.keys(skuMappingsDict);
+            if (keys.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="3" class="p-4 text-center text-slate-500">Belum ada kamus kode SKU khusus.</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = keys.map(k => {
+                const m = skuMappingsDict[k];
+                return `
+                    <tr>
+                        <td class="p-2 font-mono font-bold text-amber-300">${m.raw_code}</td>
+                        <td class="p-2 font-mono text-emerald-400">${m.preview_label}</td>
+                        <td class="p-2 text-right">
+                            <button onclick="deleteSkuMapping('${m.raw_code}')" class="text-rose-400 hover:underline">Hapus</button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function openQuickSkuRegister() {
+            const firstUnknown = document.getElementById('unknownSkuList').textContent.split(',')[0].trim();
+            document.getElementById('mapRawCode').value = firstUnknown;
+            switchTab('tabSku');
+        }
+
+        function addMappingItemRow() {
+            const div = document.createElement('div');
+            div.className = 'flex gap-2 map-item-row';
+            div.innerHTML = `
+                <input type="text" placeholder="SKU Fisik Huruf" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
+                <input type="number" value="1" min="1" class="map-qty w-20 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
+            `;
+            document.getElementById('mapItemsContainer').appendChild(div);
+        }
+
+        async function saveSkuMapping() {
+            const rawCode = document.getElementById('mapRawCode').value.trim().toUpperCase();
+            if (!rawCode) return alert('Kode inputan wajib diisi!');
+
+            const items = [];
+            document.querySelectorAll('#mapItemsContainer .map-item-row').forEach(row => {
+                const sku = row.querySelector('.map-sku').value.trim().toUpperCase();
+                const qty = parseInt(row.querySelector('.map-qty').value, 10) || 1;
+                if (sku && /^[A-Z]+$/.test(sku)) {
+                    items.push({ sku, qty });
+                }
+            });
+
+            if (items.length === 0) return alert('Isi minimal satu SKU fisik huruf murni!');
+
+            const previewLabel = buildConvertedSkuLabel(items);
+            await db.from('sku_mappings').upsert({
+                raw_code: rawCode,
+                mapped_items: items,
+                preview_label: previewLabel,
+                updated_at: new Date().toISOString()
+            });
+
+            document.getElementById('mapRawCode').value = '';
+            document.getElementById('mapItemsContainer').innerHTML = `
+                <div class="flex gap-2 map-item-row">
+                    <input type="text" placeholder="SKU Fisik Huruf (misal: XYZT)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
+                    <input type="number" value="1" min="1" class="map-qty w-20 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
+                </div>
+            `;
+
+            await loadSkuMappings();
+            alert(`Kamus ${rawCode} -> ${previewLabel} berhasil disimpan!`);
+
+            if (pendingUnresolvedRows && pendingUnresolvedRows.rawText) {
+                const box = pendingUnresolvedRows.sourceType === 'ANA' ? document.getElementById('anaPasteBox')
+                    : pendingUnresolvedRows.sourceType === 'KILAT' ? document.getElementById('kilatPasteBox')
+                    : document.getElementById('pdfPreviewBox');
+                box.value = pendingUnresolvedRows.rawText;
+                await processPasteInput(pendingUnresolvedRows.sourceType);
+            }
+        }
+
+        async function deleteSkuMapping(rawCode) {
+            if (!confirm(`Hapus kamus ${rawCode}?`)) return;
+            await db.from('sku_mappings').delete().eq('raw_code', rawCode);
+            await loadSkuMappings();
+        }
+
+        function openEditOrderModal(orderId) {
+            const order = allOrders.find(o => o.id === orderId);
+            if (!order) return;
+            editingOrderObj = order;
+
+            document.getElementById('editModalAwb').textContent = order.awb;
+            document.getElementById('editModalCurrentSku').textContent = order.converted_sku;
+            document.getElementById('editModalCv').value = order.cv_pt;
+            document.getElementById('editModalEksp').value = order.ekspedisi;
+            document.getElementById('editModalLockCheck').checked = true;
+
+            const scan = allScans.find(s => s.awb === order.awb);
+            if (scan) {
+                document.getElementById('editModalScanHint').textContent = `Hasil Scan User: ${scan.scanned_sku}`;
+                document.getElementById('editModalScanHint').classList.remove('hidden');
+                document.getElementById('editQuickUseScanWrap').classList.remove('hidden');
+            } else {
+                document.getElementById('editModalScanHint').classList.add('hidden');
+                document.getElementById('editQuickUseScanWrap').classList.add('hidden');
+            }
+
+            const container = document.getElementById('editSkuRowsContainer');
+            container.innerHTML = '';
+            (order.raw_items || []).forEach(it => addEditSkuRow(it.sku, it.qty));
+
+            document.getElementById('editOrderModal').classList.remove('hidden');
+        }
+
+        function addEditSkuRow(skuVal = '', qtyVal = 1) {
+            const div = document.createElement('div');
+            div.className = 'flex gap-2 edit-sku-row';
+            div.innerHTML = `
+                <input type="text" value="${skuVal}" placeholder="SKU Huruf" class="ed-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono uppercase">
+                <input type="number" value="${qtyVal}" min="1" class="ed-qty w-20 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs">
+            `;
+            document.getElementById('editSkuRowsContainer').appendChild(div);
+        }
+
+        function applyScannedVersionToEdit() {
+            if (!editingOrderObj) return;
+            const scan = allScans.find(s => s.awb === editingOrderObj.awb);
+            if (!scan) return;
+            const container = document.getElementById('editSkuRowsContainer');
+            container.innerHTML = '';
+            (scan.parsed_items || []).forEach(it => addEditSkuRow(it.sku, it.qty));
+        }
+
+        function closeEditModal() {
+            document.getElementById('editOrderModal').classList.add('hidden');
+            editingOrderObj = null;
+        }
+
+        async function saveEditedOrder() {
+            if (!editingOrderObj) return;
+            const newItems = [];
+            document.querySelectorAll('#editSkuRowsContainer .edit-sku-row').forEach(r => {
+                const sku = r.querySelector('.ed-sku').value.trim().toUpperCase();
+                const qty = parseInt(r.querySelector('.ed-qty').value, 10) || 0;
+                if (sku && qty > 0) newItems.push({ sku, qty });
+            });
+
+            if (newItems.length === 0) return alert('Minimal harus ada 1 SKU dengan Qty > 0');
+
+            const newConverted = buildConvertedSkuLabel(newItems);
+            const newCanonical = buildCanonicalKey(newItems);
+            const newCv = document.getElementById('editModalCv').value.trim().toUpperCase() || 'UMUM';
+            const newEksp = document.getElementById('editModalEksp').value.trim().toUpperCase() || 'UMUM';
+            const isLocked = document.getElementById('editModalLockCheck').checked;
+
+            const scan = allScans.find(s => s.awb === editingOrderObj.awb);
+            let newStatus = editingOrderObj.fulfillment_status;
+            if (scan) {
+                newStatus = scan.canonical_key === newCanonical ? 'TERPENUHI' : 'CEK_ULANG';
+                await db.from('scans').update({
+                    validation_status: scan.canonical_key === newCanonical ? 'BENAR' : 'SALAH'
+                }).eq('id', scan.id);
+            }
+
+            await db.from('orders').update({
+                raw_items: newItems,
+                converted_sku: newConverted,
+                canonical_key: newCanonical,
+                cv_pt: newCv,
+                ekspedisi: newEksp,
+                is_locked: isLocked,
+                fulfillment_status: newStatus,
+                revision_note: `Koreksi Admin (${adminName}): ${editingOrderObj.converted_sku} -> ${newConverted}`,
+                updated_at: new Date().toISOString()
+            }).eq('id', editingOrderObj.id);
+
+            await db.from('audit_logs').insert({
+                action_type: 'EDIT_LOCK_ORDER',
+                target_awb: editingOrderObj.awb,
+                details: { old: editingOrderObj.converted_sku, new: newConverted, locked: isLocked },
+                performed_by: adminName
+            });
+
+            closeEditModal();
+            await reloadDashboard();
+        }
+
+        function renderPivotCrosscheck() {
+            const orders = getFilteredOrders().filter(o => o.fulfillment_status !== 'CARRY_OVER');
+            const scansByAwb = {};
+            allScans.forEach(s => { scansByAwb[s.awb] = s; });
+
+            const pivotGroups = {};
+
+            orders.forEach(o => {
+                const key = `${o.cv_pt}|||${o.ekspedisi}`;
+                if (!pivotGroups[key]) {
+                    pivotGroups[key] = {
+                        cv_pt: o.cv_pt,
+                        ekspedisi: o.ekspedisi,
+                        inResi: 0,
+                        inSkus: {},
+                        scResi: 0,
+                        scSkus: {}
+                    };
+                }
+                const g = pivotGroups[key];
+                g.inResi++;
+                (o.raw_items || []).forEach(it => {
+                    g.inSkus[it.sku] = (g.inSkus[it.sku] || 0) + it.qty;
+                });
+
+                const s = scansByAwb[o.awb];
+                if (s && s.validation_status === 'BENAR') {
+                    g.scResi++;
+                    (s.parsed_items || []).forEach(it => {
+                        g.scSkus[it.sku] = (g.scSkus[it.sku] || 0) + it.qty;
+                    });
+                } else if (o.is_pre_dispatch_matched) {
+                    g.scResi++;
+                    (o.raw_items || []).forEach(it => {
+                        g.scSkus[it.sku] = (g.scSkus[it.sku] || 0) + it.qty;
+                    });
+                }
+            });
+
+            const tbody = document.getElementById('pivotTableBody');
+            const groupKeys = Object.keys(pivotGroups).sort();
+
+            if (groupKeys.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-500">Belum ada data untuk ditampilkan di Pivot.</td></tr>`;
+                return;
+            }
+
+            let grandInResi = 0, grandScResi = 0;
+
+            tbody.innerHTML = groupKeys.map(k => {
+                const g = pivotGroups[k];
+                grandInResi += g.inResi;
+                grandScResi += g.scResi;
+
+                const allSkuNames = Array.from(new Set([...Object.keys(g.inSkus), ...Object.keys(g.scSkus)])).sort();
+                let isAllSkuMatch = g.inResi === g.scResi;
+
+                const inSkuHtml = allSkuNames.map(sku => {
+                    const qty = g.inSkus[sku] || 0;
+                    return `<span class="inline-block bg-slate-800 px-1.5 py-0.5 rounded mr-1 mb-1 font-mono">${sku}: <b>${qty}</b></span>`;
+                }).join('');
+
+                const scSkuHtml = allSkuNames.map(sku => {
+                    const target = g.inSkus[sku] || 0;
+                    const actual = g.scSkus[sku] || 0;
+                    const diff = actual - target;
+                    if (diff !== 0) isAllSkuMatch = false;
+                    const diffTag = diff === 0 ? '' : `<span class="text-rose-400 font-bold">(${diff > 0 ? '+' + diff : diff})</span>`;
+                    return `<span class="inline-block bg-slate-800 px-1.5 py-0.5 rounded mr-1 mb-1 font-mono">${sku}: <b>${actual}</b> ${diffTag}</span>`;
+                }).join('');
+
+                const klopBadge = isAllSkuMatch && g.inResi > 0
+                    ? `<span class="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-500/20 text-emerald-300">✅ KLOP</span>`
+                    : `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300">⏳ Selisih (${g.scResi - g.inResi})</span>`;
+
+                return `
+                    <tr class="hover:bg-slate-800/40">
+                        <td class="p-3 font-bold text-slate-200">${g.cv_pt}</td>
+                        <td class="p-3 font-bold text-sky-400">${g.ekspedisi}</td>
+                        <td class="p-3">
+                            <div class="font-bold text-white mb-1">${g.inResi} Resi</div>
+                            <div>${inSkuHtml}</div>
+                        </td>
+                        <td class="p-3 bg-slate-900/50">
+                            <div class="font-bold text-white mb-1">${g.scResi} Resi</div>
+                            <div>${scSkuHtml}</div>
+                        </td>
+                        <td class="p-3 text-center">${klopBadge}</td>
+                    </tr>
+                `;
+            }).join('') + `
+                <tr class="bg-slate-800 font-bold text-emerald-400">
+                    <td colspan="2" class="p-3">TOTAL KESELURUHAN</td>
+                    <td class="p-3">${grandInResi} Resi</td>
+                    <td class="p-3">${grandScResi} Resi</td>
+                    <td class="p-3 text-center">${grandInResi === grandScResi && grandInResi > 0 ? '✅ SEMUA KLOP' : '⏳ PROSES'}</td>
+                </tr>
+            `;
+        }
+
+        let cachedProductRows = [];
+
+        function renderProductAndEkspedisiReports() {
+            const orders = getFilteredOrders().filter(o => o.fulfillment_status !== 'CARRY_OVER');
+            const orderAwbSet = new Set(orders.map(o => o.awb));
+
+            const targetSkuTotals = {};
+            const actualSkuTotals = {};
+
+            orders.forEach(o => {
+                (o.raw_items || []).forEach(it => {
+                    targetSkuTotals[it.sku] = (targetSkuTotals[it.sku] || 0) + it.qty;
+                });
+            });
+
+            allScans.forEach(s => {
+                if (selectedCvFilter !== 'ALL' && !orderAwbSet.has(s.awb)) return;
+                (s.parsed_items || []).forEach(it => {
+                    actualSkuTotals[it.sku] = (actualSkuTotals[it.sku] || 0) + it.qty;
+                });
+            });
+
+            const allSkus = Array.from(new Set([...Object.keys(targetSkuTotals), ...Object.keys(actualSkuTotals)])).sort();
+            let sumTarget = 0, sumActual = 0;
+
+            cachedProductRows = allSkus.map(sku => {
+                const t = targetSkuTotals[sku] || 0;
+                const a = actualSkuTotals[sku] || 0;
+                sumTarget += t;
+                sumActual += a;
+                return { sku, target: t, actual: a, diff: a - t };
+            });
+
+            const prodBody = document.getElementById('productReportBody');
+            prodBody.innerHTML = cachedProductRows.map((r, i) => `
+                <tr>
+                    <td class="p-2.5 text-slate-500">${i + 1}</td>
+                    <td class="p-2.5 font-mono font-bold text-white">${r.sku}</td>
+                    <td class="p-2.5 text-right font-mono">${r.target}</td>
+                    <td class="p-2.5 text-right font-mono font-bold text-emerald-400">${r.actual}</td>
+                    <td class="p-2.5 text-right font-mono ${r.diff === 0 ? 'text-slate-500' : 'text-amber-400'}">${r.diff}</td>
+                </tr>
+            `).join('');
+
+            document.getElementById('productReportFoot').innerHTML = `
+                <tr>
+                    <td colspan="2" class="p-2.5">TOTAL KESELURUHAN</td>
+                    <td class="p-2.5 text-right font-mono">${sumTarget} pcs</td>
+                    <td class="p-2.5 text-right font-mono">${sumActual} pcs</td>
+                    <td class="p-2.5 text-right font-mono">${sumActual - sumTarget}</td>
+                </tr>
+            `;
+
+            const ekspStats = {};
+            const handoverEkspSet = new Set();
+
+            orders.forEach(o => {
+                handoverEkspSet.add(o.ekspedisi);
+                const rawCourier = (o.raw_items && o.raw_items[0] && o.raw_items[0].raw_courier) ? o.raw_items[0].raw_courier : o.ekspedisi;
+                const baseCourier = normalizeReportBaseCourier(rawCourier);
+
+                if (!ekspStats[baseCourier]) ekspStats[baseCourier] = { target: 0, valid: 0, cities: {} };
+                ekspStats[baseCourier].target++;
+                if (o.fulfillment_status === 'TERPENUHI') ekspStats[baseCourier].valid++;
+                if (o.destination_city) {
+                    ekspStats[baseCourier].cities[o.destination_city] = (ekspStats[baseCourier].cities[o.destination_city] || 0) + 1;
+                }
+            });
+
+            const ekspBody = document.getElementById('ekspedisiReportBody');
+            const ekspSelect = document.getElementById('pdfHandoverEkspSelect');
+            const ekspKeys = Object.keys(ekspStats).sort();
+
+            ekspSelect.innerHTML = `<option value="ALL">Semua Ekspedisi</option>` +
+                Array.from(handoverEkspSet).sort().map(k => `<option value="${k}">${k}</option>`).join('');
+
+            ekspBody.innerHTML = ekspKeys.map(k => {
+                const st = ekspStats[k];
+                const citySummary = Object.entries(st.cities).map(([c, n]) => `${c} (${n})`).join(', ') || '-';
+                return `
+                    <tr>
+                        <td class="p-2.5 font-bold text-sky-400">${k}</td>
+                        <td class="p-2.5 text-right">${st.target}</td>
+                        <td class="p-2.5 text-right font-bold text-emerald-400">${st.valid}</td>
+                        <td class="p-2.5 text-[11px] text-slate-400">${citySummary}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function copyProductReport(format) {
+            if (cachedProductRows.length === 0) return alert('Belum ada data produk.');
+            let text = '';
+            let totalOut = 0;
+
+            if (format === 'EXCEL') {
+                text = 'SKU\tTarget Inputan\tAktual Keluar\tSelisih\n';
+                cachedProductRows.forEach(r => {
+                    totalOut += r.actual;
+                    text += `${r.sku}\t${r.target}\t${r.actual}\t${r.diff}\n`;
+                });
+                text += `TOTAL KESELURUHAN\t\t${totalOut}\t`;
+            } else {
+                text = `*LAPORAN PRODUK KELUAR (${selectedDate} - ${selectedCvFilter})*\n`;
+                cachedProductRows.forEach(r => {
+                    totalOut += r.actual;
+                    text += `• ${r.sku} : ${r.actual} pcs\n`;
+                });
+                text += `*TOTAL KESELURUHAN : ${totalOut} pcs*`;
+            }
+
+            navigator.clipboard.writeText(text);
+            alert(`Laporan Produk (${format}) berhasil disalin ke clipboard!`);
+        }
+
+        async function generateHandoverPdf() {
+            const ekspFilter = document.getElementById('pdfHandoverEkspSelect').value;
+            const orders = getFilteredOrders().filter(o =>
+                o.fulfillment_status === 'TERPENUHI' &&
+                (ekspFilter === 'ALL' || o.ekspedisi === ekspFilter)
+            );
+
+            if (orders.length === 0) return alert('Tidak ada paket berstatus Terpenuhi untuk dicetak.');
+
+            const hoNumber = `HO-${selectedDate.replace(/-/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
+            await db.from('handovers').insert({
+                ho_number: hoNumber,
+                session_date: selectedDate,
+                cv_pt: selectedCvFilter,
+                ekspedisi: ekspFilter,
+                total_paket: orders.length,
+                pic_username: adminName
+            });
+
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' });
+
+            doc.setFontSize(11);
+            doc.text(`SURAT JALAN SERAH TERIMA (HANDOVER 3PL)`, 10, 12);
+            doc.setFontSize(8);
+            doc.text(`No. HO: ${hoNumber} | Tanggal: ${selectedDate} | Entitas: ${selectedCvFilter} | Kurir: ${ekspFilter} | Total: ${orders.length} Paket`, 10, 18);
+
+            const tableRows = orders.map((o, i) => [i + 1, o.awb, o.ekspedisi, o.converted_sku]);
+            doc.autoTable({
+                startY: 22,
+                head: [['No', 'Nomor Resi (AWB)', 'Kurir', 'SKU']],
+                body: tableRows,
+                styles: { fontSize: 7, cellPadding: 1.5 },
+                margin: { left: 10, right: 10 }
+            });
+
+            const finalY = doc.lastAutoTable.finalY + 12;
+            doc.text(`Diserahkan Oleh (${adminName}),`, 15, finalY);
+            doc.text(`Diterima Kurir (${ekspFilter}),`, 95, finalY);
+            doc.text(`( __________________ )`, 15, finalY + 16);
+            doc.text(`( __________________ )`, 95, finalY + 16);
+
+            doc.save(`${hoNumber}_${ekspFilter}.pdf`);
+        }
+
+        async function carryOverUnfulfilled() {
+            const unfulfilled = getFilteredOrders().filter(o => o.fulfillment_status === 'BELUM' || o.fulfillment_status === 'CEK_ULANG');
+            if (unfulfilled.length === 0) return alert('Semua paket sudah terpenuhi (tidak ada yang perlu dipindahkan ke besok).');
+
+            const nextDate = getTomorrowStr();
+            if (!confirm(`Pindahkan ${unfulfilled.length} paket yang belum ter-scan ke tanggal ${nextDate} (Carry Over)?\n\nProgress Bar hari ini akan otomatis menjadi 100%.`)) return;
+
+            const ids = unfulfilled.map(o => o.id);
+            const { error } = await db.rpc('carry_over_orders', {
+                p_order_ids: ids,
+                p_next_date: nextDate,
+                p_admin_name: adminName
+            });
+
+            if (error) return alert('Gagal Carry Over: ' + error.message);
+            await reloadDashboard();
+            alert(`${unfulfilled.length} paket berhasil dipindahkan ke jadwal besok (${nextDate}).`);
+        }
+
+        async function closeDailyBook() {
+            if (!confirm(`Tutup Buku Tanggal ${selectedDate}?\n\nSistem akan mengunduh File Backup Excel Multi-Sheet (Ringkasan, Produk, Detail Scan, & Catatan Lintas Hari) dan membersihkan data lama (>14 hari).`)) return;
+
+            const wb = XLSX.utils.book_new();
+
+            const prodSheetData = cachedProductRows.map(r => ({
+                'SKU Murni': r.sku,
+                'Target Inputan': r.target,
+                'Aktual Fisik Keluar': r.actual,
+                'Selisih': r.diff
+            }));
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(prodSheetData), 'Laporan_Produk');
+
+            const detailData = allOrders.map(o => ({
+                'Tanggal': o.session_date,
+                'CV_PT': o.cv_pt,
+                'Sumber': o.source,
+                'No_Resi': o.awb,
+                'No_Pesanan': o.order_number || '',
+                'Ekspedisi': o.ekspedisi,
+                'SKU_Target': o.converted_sku,
+                'Status': o.fulfillment_status,
+                'Terkunci': o.is_locked ? 'YA' : 'TIDAK',
+                'Catatan_Revisi': o.revision_note || ''
+            }));
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailData), 'Detail_Inputan');
+
+            const orderAwbs = new Set(allOrders.map(o => o.awb));
+            const lintasHariNotes = [];
+
+            allOrders.filter(o => o.fulfillment_status === 'BELUM' || o.fulfillment_status === 'CARRY_OVER').forEach(o => {
+                lintasHariNotes.push({
+                    'Kategori': 'CARRY OVER (Ikut Besok)',
+                    'No_Resi': o.awb,
+                    'CV_PT': o.cv_pt,
+                    'Ekspedisi': o.ekspedisi,
+                    'Rincian_Barang': o.converted_sku
+                });
+            });
+
+            allScans.filter(s => !orderAwbs.has(s.awb)).forEach(s => {
+                lintasHariNotes.push({
+                    'Kategori': 'KIRIM DULUAN (Menunggu Inputan Besok)',
+                    'No_Resi': s.awb,
+                    'CV_PT': s.cv_pt || 'MENUNGGU_ANA',
+                    'Ekspedisi': s.ekspedisi,
+                    'Rincian_Barang': s.scanned_sku
+                });
+            });
+
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lintasHariNotes), 'Catatan_Lintas_Hari');
+
+            XLSX.writeFile(wb, `Backup_Dispatch_${selectedDate}.xlsx`);
+
+            await db.rpc('cleanup_old_operational_data', { p_days_to_keep: 14 });
+            alert('Backup Excel berhasil diunduh & pemeliharaan database selesai!');
+        }
+
+        function setupAdminRealtime() {
+            db.channel('wms-admin-realtime')
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => reloadDashboard())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => reloadDashboard())
+                .subscribe();
+        }
+
+        initAdmin();
+    </script>
+</body>
+</html>
