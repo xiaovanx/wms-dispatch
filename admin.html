@@ -286,38 +286,56 @@
             </div>
         </section>
 
-        <!-- TAB 3: KELOLA SKU -->
-        <section id="tabSku" class="tab-panel hidden grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-                <h2 class="font-bold text-sm text-emerald-400">Daftarkan / Ubah Kode SKU Marketplace & PDF</h2>
-                <div class="text-xs text-slate-400 space-y-1 bg-slate-950 p-2.5 rounded-lg border border-slate-800">
-                    <div>• Contoh 1: Kode <code class="text-amber-300">HL10(3+1)</code> → isi SKU <code class="text-emerald-300">HL10</code> Qty <code class="text-emerald-300">4</code> (jika Qty resi 1 = <b>HL104</b>, jika Qty resi 2 = <b>HL108</b>).</div>
-                    <div>• Contoh 2: Kode <code class="text-amber-300">XYZN-XYZN</code> → isi SKU <code class="text-emerald-300">XYZN</code> Qty <code class="text-emerald-300">2</code> (hasil = <b>XYZN2</b>).</div>
+        <!-- TAB 3: KELOLA SKU (SUDAH DILENGKAPI PANEL DAFTAR SKU UTAMA) -->
+        <section id="tabSku" class="tab-panel hidden space-y-4">
+            <!-- PANEL DAFTAR SKU UTAMA AKTIF -->
+            <div class="bg-slate-900 border border-amber-500/40 rounded-xl p-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div>
+                        <h3 class="text-xs font-bold text-amber-300 uppercase tracking-wider">Daftar SKU Utama Aktif (Auto XYZB → XYZN)</h3>
+                        <p class="text-[11px] text-slate-400">Kode di bawah ini diakui sebagai nama SKU utama (misal: <b>HL50</b> + Qty <b>3</b> = <b>HL503</b>, bukan HL150).</p>
+                    </div>
+                    <button type="button" onclick="addNewMasterSkuPrompt()" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow">
+                        + Tambah SKU Utama
+                    </button>
                 </div>
-                <div>
-                    <label class="block text-xs text-slate-400 mb-1">Kode Inputan:</label>
-                    <input type="text" id="mapRawCode" placeholder="Contoh: HL10(3+1) atau XYZN-XYZN" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
-                </div>
-                <div id="mapItemsContainer" class="space-y-2">
-                    <div class="flex gap-2 map-item-row">
-                        <input type="text" placeholder="SKU Fisik Huruf (misal: XYZN / HL10)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
-                        <input type="number" value="1" min="1" class="map-qty w-24 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
+                <div id="masterSkuListContainer" class="flex flex-wrap gap-1.5 mt-2"></div>
+            </div>
+
+            <!-- FORM KAMUS PAKET & TABEL KAMUS -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+                    <h2 class="font-bold text-sm text-emerald-400">Daftarkan / Ubah Kode SKU Marketplace & PDF</h2>
+                    <div class="text-xs text-slate-400 space-y-1 bg-slate-950 p-2.5 rounded-lg border border-slate-800">
+                        <div>• Contoh 1: Kode <code class="text-amber-300">HL50(2+1)</code> → isi SKU Utama <code class="text-emerald-300">HL50</code> Qty <code class="text-emerald-300">3</code> (hasil = <b>HL503</b>).</div>
+                        <div>• Contoh 2: Kode <code class="text-amber-300">HL10(3+1)</code> → isi SKU Utama <code class="text-emerald-300">HL10</code> Qty <code class="text-emerald-300">4</code> (hasil = <b>HL104</b>).</div>
+                        <div>• Contoh 3: Kode <code class="text-amber-300">JLP-1</code> → isi SKU Utama <code class="text-emerald-300">JLP</code> Qty <code class="text-emerald-300">1</code> (hasil = <b>JLP1</b>).</div>
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Kode Inputan (dari Marketplace / PDF):</label>
+                        <input type="text" id="mapRawCode" placeholder="Contoh: HL50(2+1) atau JLP-1" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
+                    </div>
+                    <div id="mapItemsContainer" class="space-y-2">
+                        <div class="flex gap-2 map-item-row">
+                            <input type="text" placeholder="SKU Utama (misal: HL50 / XYZN / JLP)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
+                            <input type="number" value="1" min="1" class="map-qty w-24 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
+                        </div>
+                    </div>
+                    <div class="flex gap-2">
+                        <button type="button" onclick="addMappingItemRow()" class="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-1.5 rounded-lg text-slate-300">+ Tambah Komponen SKU</button>
+                        <button type="button" onclick="saveSkuMapping()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs py-2 rounded-lg">Simpan Kamus & Proses Ulang</button>
                     </div>
                 </div>
-                <div class="flex gap-2">
-                    <button type="button" onclick="addMappingItemRow()" class="bg-slate-800 hover:bg-slate-700 text-xs px-3 py-1.5 rounded-lg text-slate-300">+ Tambah Komponen SKU</button>
-                    <button type="button" onclick="saveSkuMapping()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs py-2 rounded-lg">Simpan Kamus & Proses Ulang</button>
-                </div>
-            </div>
-            <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
-                <h2 class="font-bold text-sm text-slate-200 mb-3">Kamus Mapping SKU Tersimpan</h2>
-                <div class="max-h-96 overflow-y-auto">
-                    <table class="w-full text-left text-xs">
-                        <thead class="bg-slate-800 text-slate-400">
-                            <tr><th class="p-2">Kode Inputan</th><th class="p-2">Hasil Konversi (Per 1 Qty)</th><th class="p-2 text-right">Aksi</th></tr>
-                        </thead>
-                        <tbody id="skuMappingTableBody" class="divide-y divide-slate-800"></tbody>
-                    </table>
+                <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+                    <h2 class="font-bold text-sm text-slate-200 mb-3">Kamus Mapping SKU Tersimpan</h2>
+                    <div class="max-h-96 overflow-y-auto">
+                        <table class="w-full text-left text-xs">
+                            <thead class="bg-slate-800 text-slate-400">
+                                <tr><th class="p-2">Kode Inputan</th><th class="p-2">Hasil Konversi (Per 1 Qty)</th><th class="p-2 text-right">Aksi</th></tr>
+                            </thead>
+                            <tbody id="skuMappingTableBody" class="divide-y divide-slate-800"></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
         </section>
@@ -456,11 +474,11 @@
         </div>
     </div>
 
-    <!-- MODUL JAVASCRIPT TERPISAH -->
-    <script src="config.js"></script>
-    <script src="admin-pdf-parser.js"></script>
-    <script src="admin-input-sku.js"></script>
-    <script src="admin-reports.js"></script>
-    <script src="admin-core.js"></script>
+    <!-- MODUL JAVASCRIPT TERPISAH (DENGAN VERSI ANTI-CACHE ?v=2) -->
+    <script src="config.js?v=2"></script>
+    <script src="admin-pdf-parser.js?v=2"></script>
+    <script src="admin-input-sku.js?v=2"></script>
+    <script src="admin-reports.js?v=2"></script>
+    <script src="admin-core.js?v=2"></script>
 </body>
 </html>
