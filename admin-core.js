@@ -1,475 +1,720 @@
 // =====================================================================
 // admin-core.js
-// Autentikasi, State Global, Progress Bar, Tabel Monitoring, Edit & Hapus
+// Autentikasi Admin, Reload Dashboard, Monitoring, Edit Modal, Batch Aksi,
+// Tutup Buku Harian, Seleksi Titipan Besok, dan Auto-Cleanup Tengah Malam
 // =====================================================================
-
-if (typeof pdfjsLib !== 'undefined') {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-}
-
-function safeTodayStr() {
-    if (typeof getTodayStr === 'function') return getTodayStr();
-    const d = new Date();
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().split('T')[0];
-}
-
-function safeTomorrowStr() {
-    if (typeof getTomorrowStr === 'function') return getTomorrowStr();
-    const d = new Date(Date.now() + 86400000);
-    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().split('T')[0];
-}
-
-let adminUser = null;
-let adminName = 'Admin';
-let selectedDate = safeTodayStr();
-let selectedCvFilter = 'ALL';
 
 let allOrders = [];
 let allScans = [];
 let skuMappingsDict = {};
-let pendingUnresolvedRows = [];
+let activeCvFilter = 'ALL';
+let selectedDate = '';
+let pendingUnresolvedRows = null;
 let editingOrderObj = null;
+let editingMatchedScanObj = null;
+let selectedMonitorAwbs = new Set();
+let pendingDeleteTargets = { awbs: [], orderIds: [], scanIds: [] };
+let closeBookSourceDate = '';
 
-let selectedAwbs = new Set();
-let pendingDeleteAwbs = [];
-let realtimeChannel = null;
-
-function showAdmLoginError(msg) {
-    const el = document.getElementById('admLoginError');
-    el.textContent = msg;
-    el.classList.remove('hidden');
+function getLocalTodayIso() {
+    const now = new Date();
+    const offsetMs = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - offsetMs).toISOString().split('T')[0];
 }
 
-async function initAdmin() {
-    document.getElementById('sessionDatePicker').value = selectedDate;
-    if (typeof db === 'undefined') return showAdmLoginError('Gagal memuat config.js.');
-    try {
-        const { data: { session } } = await db.auth.getSession();
-        if (session && session.user) await onAdminLoggedIn(session.user);
-    } catch (err) { console.error(err); }
+function getNextIsoDate(isoDateStr) {
+    const d = new Date(`${isoDateStr}T00:00:00`);
+    d.setDate(d.getDate() + 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
 }
+
+window.addEventListener('DOMContentLoaded', async () => {
+    const todayIso = getLocalTodayIso();
+    document.getElementById('sessionDatePicker').value = todayIso;
+    selectedDate = todayIso;
+
+    const { data: { session } } = await db.auth.getSession();
+    if (session) await verifyAndEnterAdmin(session.user);
+});
 
 document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    document.getElementById('admLoginError').classList.add('hidden');
+    const errEl = document.getElementById('admLoginError');
     const btn = document.getElementById('btnAdmLoginSubmit');
-    btn.disabled = true; btn.textContent = 'Memproses masuk...';
-    try {
-        const { data, error } = await db.auth.signInWithPassword({
-            email: document.getElementById('admEmail').value.trim(),
-            password: document.getElementById('admPass').value
-        });
-        if (error) showAdmLoginError('Login gagal: ' + error.message);
-        else if (data && data.user) await onAdminLoggedIn(data.user);
-    } catch (err) {
-        showAdmLoginError('Kesalahan sistem: ' + err.message);
-    } finally {
-        btn.disabled = false; btn.textContent = 'Masuk Dashboard Admin';
+    errEl.classList.add('hidden');
+    btn.disabled = true;
+    btn.textContent = 'Memeriksa akun...';
+
+    const { data, error } = await db.auth.signInWithPassword({
+        email: document.getElementById('admEmail').value.trim(),
+        password: document.getElementById('admPass').value
+    });
+
+    btn.disabled = false;
+    btn.textContent = 'Masuk Dashboard Admin';
+
+    if (error) {
+        errEl.textContent = 'Gagal masuk: ' + error.message;
+        errEl.classList.remove('hidden');
+        return;
     }
+    await verifyAndEnterAdmin(data.user);
 });
 
-async function onAdminLoggedIn(user) {
-    adminUser = user;
+async function verifyAndEnterAdmin(user) {
+    const { data: profile } = await db.from('profiles').select('*').eq('id', user.id).single();
+    if (!profile || profile.role !== 'admin') {
+        await db.auth.signOut();
+        alert('Akses ditolak! Akun ini bukan Admin.');
+        return;
+    }
+    document.getElementById('admNameLabel').textContent = profile.full_name;
     document.getElementById('adminLoginBox').classList.add('hidden');
-    try {
-        const { data: profile } = await db.from('profiles').select('username').eq('id', user.id).maybeSingle();
-        adminName = (profile && profile.username) ? profile.username : (user.email ? user.email.split('@')[0] : 'Admin');
-    } catch (e) { adminName = 'Admin'; }
-    document.getElementById('admNameLabel').textContent = adminName;
 
     await loadSkuMappings();
     await reloadDashboard();
-    setupAdminRealtime();
+    await checkStalePreviousDaysData();
+
+    db.channel('admin-realtime')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => reloadDashboard())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => reloadDashboard())
+        .subscribe();
 }
 
 async function logoutAdmin() {
-    try { await db.auth.signOut(); } catch (e) {}
+    await db.auth.signOut();
     location.reload();
 }
 
 function switchTab(tabId) {
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
-    document.getElementById(tabId).classList.remove('hidden');
     document.querySelectorAll('.tab-btn').forEach(b => {
         b.classList.remove('border-emerald-400', 'text-emerald-400');
         b.classList.add('border-transparent', 'text-slate-400');
     });
+    document.getElementById(tabId).classList.remove('hidden');
     const activeBtn = document.getElementById('btn-' + tabId);
     activeBtn.classList.remove('border-transparent', 'text-slate-400');
     activeBtn.classList.add('border-emerald-400', 'text-emerald-400');
 }
 
-async function reloadDashboard() {
-    selectedDate = document.getElementById('sessionDatePicker').value || safeTodayStr();
-    const [ordersRes, scansRes] = await Promise.all([
-        db.from('orders').select('*').eq('session_date', selectedDate).order('id', { ascending: true }),
-        db.from('scans').select('*').eq('scan_date', selectedDate).order('created_at', { ascending: false })
+// =====================================================================
+// DETEKSI SISA TRANSAKSI KEMARIN (AUTO-MIDNIGHT 00:00 WIB CHECK)
+// =====================================================================
+async function checkStalePreviousDaysData() {
+    const todayIso = getLocalTodayIso();
+    const [{ count: oldOrderCount }, { count: oldScanCount }] = await Promise.all([
+        db.from('orders').select('id', { count: 'exact', head: true }).lt('session_date', todayIso),
+        db.from('scans').select('id', { count: 'exact', head: true }).lt('scan_date', todayIso)
     ]);
-    allOrders = ordersRes.data || [];
-    allScans = scansRes.data || [];
-    await autoSyncPreDispatchScans();
 
-    const validAwbs = new Set([...allOrders.map(o => o.awb), ...allScans.map(s => s.awb)]);
-    selectedAwbs.forEach(awb => { if (!validAwbs.has(awb)) selectedAwbs.delete(awb); });
-    document.getElementById('selectedRowCount').textContent = selectedAwbs.size;
-
-    buildCvFilterPills();
-    renderAllViews();
-}
-
-async function autoSyncPreDispatchScans() {
-    const ordersByAwb = {};
-    allOrders.forEach(o => { ordersByAwb[o.awb] = o; });
-    for (const s of allScans) {
-        const o = ordersByAwb[s.awb];
-        if (!o) continue;
-        const expectedValid = (o.canonical_key === s.canonical_key) ? 'BENAR' : 'SALAH';
-        const expectedFulfill = (expectedValid === 'BENAR') ? 'TERPENUHI' : 'CEK_ULANG';
-        if (s.validation_status !== expectedValid || s.cv_pt !== o.cv_pt) {
-            await db.from('scans').update({ validation_status: expectedValid, cv_pt: o.cv_pt }).eq('id', s.id);
-            s.validation_status = expectedValid; s.cv_pt = o.cv_pt;
-        }
-        if (o.fulfillment_status !== expectedFulfill && o.fulfillment_status !== 'CARRY_OVER') {
-            await db.from('orders').update({ fulfillment_status: expectedFulfill, actual_scan_date: s.scan_date }).eq('id', o.id);
-            o.fulfillment_status = expectedFulfill;
+    const totalStale = (oldOrderCount || 0) + (oldScanCount || 0);
+    const banner = document.getElementById('staleDataBanner');
+    const countLabel = document.getElementById('staleDataCountText');
+    if (banner && countLabel) {
+        if (totalStale > 0) {
+            countLabel.textContent = `${oldOrderCount || 0} Inputan & ${oldScanCount || 0} Scan`;
+            banner.classList.remove('hidden');
+        } else {
+            banner.classList.add('hidden');
         }
     }
+}
+
+async function reloadDashboard() {
+    selectedDate = document.getElementById('sessionDatePicker').value;
+
+    const [{ data: orders }, { data: scans }] = await Promise.all([
+        db.from('orders').select('*').eq('session_date', selectedDate).order('created_at', { ascending: false }),
+        db.from('scans').select('*').eq('scan_date', selectedDate).order('scanned_at', { ascending: false })
+    ]);
+
+    allOrders = orders || [];
+    allScans = scans || [];
+
+    const validAwbs = new Set([...allOrders.map(o => o.awb), ...allScans.map(s => s.awb)]);
+    selectedMonitorAwbs.forEach(awb => {
+        if (!validAwbs.has(awb)) selectedMonitorAwbs.delete(awb);
+    });
+
+    buildCvFilterPills();
+    renderProgressBars();
+    renderMonitorShortcutCards();
+    renderMonitorTable();
+    renderPivotTable();
+    renderProductAndEkspedisiReports();
+    await checkStalePreviousDaysData();
 }
 
 function buildCvFilterPills() {
     const cvSet = new Set(['ALL']);
     allOrders.forEach(o => { if (o.cv_pt) cvSet.add(o.cv_pt); });
-    document.getElementById('cvFilterBar').innerHTML = Array.from(cvSet).map(cv => {
-        const isActive = selectedCvFilter === cv;
-        return `<button onclick="setCvFilter('${cv}')" class="px-3 py-1 rounded-full text-xs font-bold transition ${isActive ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">${cv === 'ALL' ? 'Semua CV/PT' : cv}</button>`;
+    allScans.forEach(s => { if (s.cv_pt && s.cv_pt !== 'PENDING_INPUT') cvSet.add(s.cv_pt); });
+
+    const bar = document.getElementById('cvFilterBar');
+    bar.innerHTML = Array.from(cvSet).map(cv => {
+        const isActive = activeCvFilter === cv;
+        const label = cv === 'ALL' ? 'Semua CV/PT' : cv;
+        return `<button onclick="setCvFilter('${cv}')" class="cv-pill px-3 py-1 rounded-full text-xs font-bold transition ${isActive ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">${label}</button>`;
     }).join('');
 }
 
 function setCvFilter(cv) {
-    selectedCvFilter = cv;
+    activeCvFilter = cv;
     document.getElementById('activeCvLabel').textContent = cv === 'ALL' ? 'Semua CV/PT' : cv;
     buildCvFilterPills();
-    renderAllViews();
-}
-
-function getFilteredOrders() {
-    return selectedCvFilter === 'ALL' ? allOrders : allOrders.filter(o => o.cv_pt === selectedCvFilter);
-}
-
-function renderAllViews() {
-    updateProgressBars();
-    renderRealtimeShortcuts();
+    renderProgressBars();
+    renderMonitorShortcutCards();
     renderMonitorTable();
-    renderPivotCrosscheck();
+    renderPivotTable();
     renderProductAndEkspedisiReports();
 }
 
-function updateProgressBars() {
-    const orders = getFilteredOrders().filter(o => o.fulfillment_status !== 'CARRY_OVER');
-    const total = orders.length;
-    const done = orders.filter(o => o.fulfillment_status === 'TERPENUHI').length;
-    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+function getFilteredOrders() {
+    if (activeCvFilter === 'ALL') return allOrders;
+    return allOrders.filter(o => o.cv_pt === activeCvFilter);
+}
 
-    document.getElementById('mainProgressText').textContent = `${pct}% (${done} / ${total} Paket)`;
+function getFilteredScans() {
+    if (activeCvFilter === 'ALL') return allScans;
+    return allScans.filter(s => s.cv_pt === activeCvFilter || s.cv_pt === 'PENDING_INPUT');
+}
+
+function renderProgressBars() {
+    const orders = getFilteredOrders();
+    const total = orders.length;
+    const fulfilled = orders.filter(o => o.fulfillment_status === 'TERPENUHI').length;
+    const pct = total === 0 ? 0 : Math.round((fulfilled / total) * 100);
+
+    document.getElementById('mainProgressText').textContent = `${pct}% (${fulfilled} / ${total} Paket Terpenuhi)`;
     document.getElementById('mainProgressBar').style.width = `${pct}%`;
 
     const byEksp = {};
     orders.forEach(o => {
-        if (!byEksp[o.ekspedisi]) byEksp[o.ekspedisi] = { total: 0, done: 0 };
-        byEksp[o.ekspedisi].total++;
-        if (o.fulfillment_status === 'TERPENUHI') byEksp[o.ekspedisi].done++;
+        const k = o.ekspedisi || 'LAINNYA';
+        if (!byEksp[k]) byEksp[k] = { total: 0, done: 0 };
+        byEksp[k].total++;
+        if (o.fulfillment_status === 'TERPENUHI') byEksp[k].done++;
     });
 
-    document.getElementById('ekspedisiProgressGrid').innerHTML = Object.keys(byEksp).map(eksp => {
-        const d = byEksp[eksp];
-        const epct = d.total > 0 ? Math.round((d.done / d.total) * 100) : 0;
-        const isComplete = d.done === d.total && d.total > 0;
+    const grid = document.getElementById('ekspedisiProgressGrid');
+    grid.innerHTML = Object.keys(byEksp).sort().map(k => {
+        const item = byEksp[k];
+        const p = item.total === 0 ? 0 : Math.round((item.done / item.total) * 100);
         return `
             <div class="bg-slate-900 border border-slate-800 rounded-lg p-2">
-                <div class="flex justify-between text-[11px] mb-1">
-                    <span class="font-bold text-slate-200">${eksp}</span>
-                    <span class="${isComplete ? 'text-emerald-400 font-bold' : 'text-slate-400'}">${d.done}/${d.total} ${isComplete ? '✅' : ''}</span>
+                <div class="flex justify-between text-[11px] font-bold">
+                    <span class="text-slate-300 truncate">${k}</span>
+                    <span class="text-emerald-400">${item.done}/${item.total}</span>
                 </div>
-                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden"><div class="${isComplete ? 'bg-emerald-500' : 'bg-sky-500'} h-full" style="width: ${epct}%"></div></div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full mt-1 overflow-hidden">
+                    <div class="bg-sky-500 h-full" style="width:${p}%"></div>
+                </div>
             </div>
         `;
     }).join('');
 }
 
-function renderRealtimeShortcuts() {
-    const ordersByAwbAll = {}; allOrders.forEach(o => { ordersByAwbAll[o.awb] = o; });
-    const scansByAwb = {}; allScans.forEach(s => { scansByAwb[s.awb] = s; });
-
-    const uninputtedScans = allScans.filter(s => !ordersByAwbAll[s.awb]);
-    document.getElementById('shortcutBlmInputCount').textContent = uninputtedScans.length;
-    document.getElementById('shortcutBlmInputList').innerHTML = uninputtedScans.length === 0
-        ? `<div class="text-slate-500 italic text-[11px]">Tidak ada resi yang menunggu inputan.</div>`
-        : uninputtedScans.map(s => `
-            <div class="flex items-center justify-between gap-2 bg-slate-950/90 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
-                <div class="font-mono text-[11px] truncate"><span class="font-bold text-amber-300">${s.awb}</span> • <span class="font-bold text-white">SKU: ${s.scanned_sku}</span> <span class="text-slate-500">(${s.ekspedisi})</span></div>
-                <button type="button" onclick="focusSearchAwb('${s.awb}')" class="shrink-0 bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded text-[10px] font-bold">Lihat</button>
-            </div>
-        `).join('');
-
-    const wrongSkuPairs = [];
-    getFilteredOrders().forEach(o => {
-        const s = scansByAwb[o.awb];
-        if (s && (o.canonical_key !== s.canonical_key || s.validation_status === 'SALAH')) wrongSkuPairs.push({ order: o, scan: s });
-    });
-    document.getElementById('shortcutSalahCount').textContent = wrongSkuPairs.length;
-    document.getElementById('shortcutSalahList').innerHTML = wrongSkuPairs.length === 0
-        ? `<div class="text-slate-500 italic text-[11px]">Semua hasil scan sesuai dengan SKU target.</div>`
-        : wrongSkuPairs.map(({ order, scan }) => `
-            <div class="flex items-center justify-between gap-2 bg-slate-950/90 border border-rose-500/30 rounded-lg px-2.5 py-1.5">
-                <div class="font-mono text-[11px]">
-                    <div><span class="font-bold text-white">${order.awb}</span> <span class="text-[10px] text-slate-400">(${order.ekspedisi})</span></div>
-                    <div><span class="text-rose-400 font-bold">Scan: ${scan.scanned_sku}</span> → <span class="text-emerald-400 font-bold">Seharusnya: ${order.converted_sku}</span></div>
-                </div>
-                <button type="button" onclick="focusSearchAwb('${order.awb}')" class="shrink-0 bg-rose-500/20 text-rose-300 px-2 py-0.5 rounded text-[10px] font-bold">Cek</button>
-            </div>
-        `).join('');
-}
-
 function quickFilterMonitor(statusVal) {
     document.getElementById('filterStatusSelect').value = statusVal;
-    document.getElementById('searchResiInput').value = '';
     renderMonitorTable();
 }
 
-function focusSearchAwb(awb) {
-    document.getElementById('filterStatusSelect').value = 'ALL';
-    document.getElementById('searchScopeSelect').value = 'BOTH';
-    document.getElementById('searchResiInput').value = awb;
-    renderMonitorTable();
-}
+function renderMonitorShortcutCards() {
+    const orders = getFilteredOrders();
+    const scans = getFilteredScans();
 
-function toggleRowCheckbox(awb, checked) {
-    if (checked) selectedAwbs.add(awb); else selectedAwbs.delete(awb);
-    document.getElementById('selectedRowCount').textContent = selectedAwbs.size;
-}
+    const orderAwbSet = new Set(orders.map(o => o.awb));
+    const blmInputScans = scans.filter(s => !orderAwbSet.has(s.awb));
 
-function toggleAllMonitorCheckboxes(checked) {
-    document.querySelectorAll('.monitor-row-checkbox').forEach(cb => {
-        cb.checked = checked;
-        if (checked) selectedAwbs.add(cb.value); else selectedAwbs.delete(cb.value);
+    const scanByAwb = {};
+    scans.forEach(s => { scanByAwb[s.awb] = s; });
+
+    const salahSkuOrders = orders.filter(o => {
+        const sc = scanByAwb[o.awb];
+        return o.fulfillment_status === 'CEK_ULANG' || (sc && sc.validation_status === 'SALAH');
     });
-    document.getElementById('selectedRowCount').textContent = selectedAwbs.size;
-}
 
-function clearRowSelection() {
-    selectedAwbs.clear();
-    const m = document.getElementById('checkAllMonitorRows');
-    if (m) m.checked = false;
-    document.getElementById('selectedRowCount').textContent = '0';
-    renderMonitorTable();
-}
+    const blmCountEl = document.getElementById('shortcutBlmInputCount');
+    const blmListEl = document.getElementById('shortcutBlmInputList');
+    if (blmCountEl && blmListEl) {
+        blmCountEl.textContent = blmInputScans.length;
+        if (blmInputScans.length === 0) {
+            blmListEl.innerHTML = `<div class="text-slate-500 italic text-[11px]">Tidak ada resi yang menunggu inputan.</div>`;
+        } else {
+            blmListEl.innerHTML = blmInputScans.map(s => `
+                <div class="flex items-center justify-between gap-2 bg-slate-950/80 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+                    <div class="min-w-0">
+                        <span class="font-mono font-bold text-amber-200">${s.awb}</span>
+                        <span class="text-slate-400 text-[11px] ml-1.5">• ${s.ekspedisi}</span>
+                        <div class="font-mono text-[11px] text-emerald-300 truncate">Scan PIC: <b>${s.converted_sku}</b> <span class="text-slate-500">(${s.scanner_name || 'PIC'})</span></div>
+                    </div>
+                    <button type="button" onclick="openSingleDeleteModal('${s.awb}')" class="shrink-0 text-[10px] bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 px-2 py-1 rounded">Hapus</button>
+                </div>
+            `).join('');
+        }
+    }
 
-function selectAllWrongEkspedisi() {
-    const ordersByAwb = {}; allOrders.forEach(o => { ordersByAwb[o.awb] = o; });
-    selectedAwbs.clear();
-    allScans.forEach(s => { const o = ordersByAwb[s.awb]; if (o && o.ekspedisi !== s.ekspedisi) selectedAwbs.add(s.awb); });
-    document.getElementById('filterStatusSelect').value = 'SALAH_EKSP';
-    renderMonitorTable();
-    document.getElementById('selectedRowCount').textContent = selectedAwbs.size;
-    if (selectedAwbs.size === 0) {
-        document.getElementById('filterStatusSelect').value = 'ALL';
-        renderMonitorTable();
-        alert('Tidak ditemukan hasil scan yang salah ekspedisi hari ini.');
+    const salahCountEl = document.getElementById('shortcutSalahCount');
+    const salahListEl = document.getElementById('shortcutSalahList');
+    if (salahCountEl && salahListEl) {
+        salahCountEl.textContent = salahSkuOrders.length;
+        if (salahSkuOrders.length === 0) {
+            salahListEl.innerHTML = `<div class="text-slate-500 italic text-[11px]">Semua hasil scan sesuai dengan SKU target.</div>`;
+        } else {
+            salahListEl.innerHTML = salahSkuOrders.map(o => {
+                const sc = scanByAwb[o.awb];
+                return `
+                    <div class="flex items-center justify-between gap-2 bg-slate-950/80 border border-rose-500/25 rounded-lg px-2.5 py-1.5">
+                        <div class="min-w-0">
+                            <div class="font-mono font-bold text-rose-200">${o.awb} <span class="text-[10px] text-slate-400 font-sans">(${o.cv_pt} • ${o.ekspedisi})</span></div>
+                            <div class="text-[11px] font-mono truncate">
+                                <span class="text-sky-300">Target: <b>${o.converted_sku}</b></span>
+                                <span class="text-slate-500 mx-1">vs</span>
+                                <span class="text-rose-400">Scan: <b>${sc ? sc.converted_sku : '-'}</b></span>
+                            </div>
+                        </div>
+                        <button type="button" onclick="openEditOrderModal('${o.id}')" class="shrink-0 text-[10px] bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 px-2 py-1 rounded">✏️ Edit</button>
+                    </div>
+                `;
+            }).join('');
+        }
     }
 }
 
-async function changeSingleScanEkspedisi(scanId, newEksp) {
-    if (!newEksp) return;
-    const { error } = await db.from('scans').update({ ekspedisi: newEksp }).eq('id', scanId);
-    if (error) return alert('Gagal: ' + error.message);
-    await reloadDashboard();
-}
+function buildMonitorMergedRows() {
+    const orders = getFilteredOrders();
+    const scans = getFilteredScans();
 
-async function applyBatchChangeScanEkspedisi() {
-    const targetEksp = document.getElementById('batchTargetEkspSelect').value;
-    if (!targetEksp || selectedAwbs.size === 0) return alert('Pilih ekspedisi dan centang minimal 1 resi!');
-    const targetScanIds = allScans.filter(s => selectedAwbs.has(s.awb)).map(s => s.id);
-    if (targetScanIds.length === 0) return alert('Resi terpilih belum memiliki hasil scan.');
-    const { error } = await db.from('scans').update({ ekspedisi: targetEksp }).in('id', targetScanIds);
-    if (error) return alert('Gagal: ' + error.message);
-    selectedAwbs.clear();
-    document.getElementById('filterStatusSelect').value = 'ALL';
-    await reloadDashboard();
-}
+    const scanByAwb = {};
+    scans.forEach(s => { scanByAwb[s.awb] = s; });
 
-function openSingleDeleteModal(awb) { openDeleteModalForAwbs([awb]); }
-function openBatchDeleteModal() {
-    if (selectedAwbs.size === 0) return alert('Centang minimal 1 resi!');
-    openDeleteModalForAwbs(Array.from(selectedAwbs));
-}
+    const mergedRows = [];
+    const seenAwbs = new Set();
 
-function openDeleteModalForAwbs(awbList) {
-    pendingDeleteAwbs = awbList;
-    const mScans = allScans.filter(s => awbList.includes(s.awb));
-    const mOrders = allOrders.filter(o => awbList.includes(o.awb));
-    document.getElementById('deleteModalSummaryText').textContent = awbList.length === 1 ? `Resi dipilih: ${awbList[0]}` : `Total ${awbList.length} resi dipilih`;
-    document.getElementById('deleteModalAwbPreview').textContent = awbList.join(', ');
-    document.getElementById('delScanCountBadge').textContent = mScans.length;
-    document.getElementById('delOrderCountBadge').textContent = mOrders.length;
-    document.getElementById('delCheckScan').checked = mScans.length > 0;
-    document.getElementById('delCheckOrder').checked = mOrders.length > 0;
-    document.getElementById('deleteConfirmModal').classList.remove('hidden');
-}
+    orders.forEach(o => {
+        seenAwbs.add(o.awb);
+        const sc = scanByAwb[o.awb] || null;
+        const isWrongEksp = Boolean(sc && o.ekspedisi && sc.ekspedisi && o.ekspedisi !== sc.ekspedisi);
+        mergedRows.push({
+            awb: o.awb,
+            order: o,
+            scan: sc,
+            isWrongEksp
+        });
+    });
 
-function closeDeleteModal() { document.getElementById('deleteConfirmModal').classList.add('hidden'); pendingDeleteAwbs = []; }
+    scans.forEach(s => {
+        if (!seenAwbs.has(s.awb)) {
+            mergedRows.push({
+                awb: s.awb,
+                order: null,
+                scan: s,
+                isWrongEksp: false
+            });
+        }
+    });
 
-async function executeDeleteSelectedData() {
-    const delScan = document.getElementById('delCheckScan').checked;
-    const delOrder = document.getElementById('delCheckOrder').checked;
-    if (!delScan && !delOrder) return alert('Pilih minimal salah satu data yang ingin dihapus!');
-    const awbs = [...pendingDeleteAwbs];
-    const scanIds = allScans.filter(s => awbs.includes(s.awb)).map(s => s.id);
-    const orderIds = allOrders.filter(o => awbs.includes(o.awb)).map(o => o.id);
-
-    if (delScan && scanIds.length > 0) await db.from('scans').delete().in('id', scanIds);
-    if (delOrder && orderIds.length > 0) await db.from('orders').delete().in('id', orderIds);
-    else if (delScan && !delOrder && orderIds.length > 0) {
-        await db.from('orders').update({ fulfillment_status: 'BELUM', actual_scan_date: null }).in('id', orderIds);
-    }
-    awbs.forEach(a => selectedAwbs.delete(a));
-    closeDeleteModal();
-    await reloadDashboard();
+    return mergedRows;
 }
 
 function renderMonitorTable() {
-    const search = document.getElementById('searchResiInput').value.trim().toUpperCase();
-    const searchScope = document.getElementById('searchScopeSelect').value;
-    const statusFilter = document.getElementById('filterStatusSelect').value;
-    const sourceFilter = document.getElementById('filterSourceSelect').value;
+    const searchScope = document.getElementById('searchScopeSelect')?.value || 'BOTH';
+    const q = document.getElementById('searchResiInput').value.trim().toUpperCase();
+    const fStatus = document.getElementById('filterStatusSelect').value;
+    const fSource = document.getElementById('filterSourceSelect').value;
 
-    const scansByAwb = {}; allScans.forEach(s => { scansByAwb[s.awb] = s; });
-    const orders = getFilteredOrders();
-    const orderAwbs = new Set(orders.map(o => o.awb));
+    const mergedRows = buildMonitorMergedRows();
 
-    let rows = orders.map(o => ({ type: 'ORDER', order: o, scan: scansByAwb[o.awb] || null }));
-    if (selectedCvFilter === 'ALL' && (statusFilter === 'ALL' || statusFilter === 'KIRIM_DULUAN')) {
-        allScans.forEach(s => { if (!orderAwbs.has(s.awb)) rows.push({ type: 'PRE_DISPATCH_ONLY', order: null, scan: s }); });
-    }
+    const filtered = mergedRows.filter(row => {
+        const { awb, order: o, scan: sc, isWrongEksp } = row;
 
-    rows = rows.filter(r => {
-        if (search) {
-            const mIn = r.order && ((r.order.awb || '').includes(search) || (r.order.converted_sku || '').includes(search) || (r.order.order_number || '').includes(search) || (r.order.ekspedisi || '').includes(search));
-            const mSc = r.scan && ((r.scan.awb || '').includes(search) || (r.scan.scanned_sku || '').includes(search) || (r.scan.ekspedisi || '').includes(search));
-            if (searchScope === 'INPUT' && !mIn) return false;
-            if (searchScope === 'SCAN' && !mSc) return false;
-            if (searchScope === 'BOTH' && !mIn && !mSc) return false;
+        if (fSource !== 'ALL') {
+            if (!o || o.source !== fSource) return false;
         }
-        if (sourceFilter !== 'ALL' && (!r.order || r.order.source !== sourceFilter)) return false;
-        if (statusFilter === 'BELUM') return r.order && r.order.fulfillment_status === 'BELUM';
-        if (statusFilter === 'TERPENUHI') return r.order && r.order.fulfillment_status === 'TERPENUHI';
-        if (statusFilter === 'CEK_ULANG') return (r.order && r.order.fulfillment_status === 'CEK_ULANG') || (r.scan && r.scan.validation_status === 'SALAH');
-        if (statusFilter === 'SALAH_EKSP') return r.order && r.scan && r.order.ekspedisi !== r.scan.ekspedisi;
-        if (statusFilter === 'REVISED') return r.order && r.order.is_revised;
-        if (statusFilter === 'KIRIM_DULUAN') return r.type === 'PRE_DISPATCH_ONLY' || (r.order && r.order.is_pre_dispatch_matched);
+
+        if (fStatus === 'BELUM' && (!o || o.fulfillment_status !== 'BELUM')) return false;
+        if (fStatus === 'TERPENUHI' && (!o || o.fulfillment_status !== 'TERPENUHI')) return false;
+        if (fStatus === 'CEK_ULANG' && (!o || o.fulfillment_status !== 'CEK_ULANG')) return false;
+        if (fStatus === 'SALAH_EKSP' && !isWrongEksp) return false;
+        if (fStatus === 'REVISED' && (!o || !o.is_revised)) return false;
+        if (fStatus === 'KIRIM_DULUAN' && o !== null) return false;
+
+        if (q) {
+            const matchInput = o && (
+                awb.includes(q) ||
+                (o.order_number || '').toUpperCase().includes(q) ||
+                (o.converted_sku || '').toUpperCase().includes(q) ||
+                (o.ekspedisi || '').toUpperCase().includes(q) ||
+                (o.cv_pt || '').toUpperCase().includes(q)
+            );
+            const matchScan = sc && (
+                awb.includes(q) ||
+                (sc.converted_sku || '').toUpperCase().includes(q) ||
+                (sc.ekspedisi || '').toUpperCase().includes(q) ||
+                (sc.scanner_name || '').toUpperCase().includes(q)
+            );
+
+            if (searchScope === 'INPUT' && !matchInput) return false;
+            if (searchScope === 'SCAN' && !matchScan) return false;
+            if (searchScope === 'BOTH' && !matchInput && !matchScan) return false;
+        }
+
         return true;
     });
 
     const tbody = document.getElementById('monitorTableBody');
-    if (rows.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-slate-500">Tidak ada data yang sesuai filter.</td></tr>`;
+    if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-slate-500">Tidak ada data transaksi pada filter ini.</td></tr>`;
+        updateSelectionUi(filtered);
         return;
     }
 
-    const baseEkspOptions = ['JNT', 'SPX', 'NINJA', 'JNE', 'SICEPAT', 'ANTERAJA', 'GOTO LOG', 'INSTAN & SAMEDAY', 'UMUM'];
-    tbody.innerHTML = rows.map((r, idx) => {
-        const rowAwb = r.order ? r.order.awb : r.scan.awb;
-        const s = r.scan;
-        const cbHtml = `<input type="checkbox" value="${rowAwb}" ${selectedAwbs.has(rowAwb) ? 'checked' : ''} onchange="toggleRowCheckbox('${rowAwb}', this.checked)" class="monitor-row-checkbox rounded cursor-pointer">`;
+    tbody.innerHTML = filtered.map((row, idx) => {
+        const { awb, order: o, scan: sc, isWrongEksp } = row;
+        const isChecked = selectedMonitorAwbs.has(awb) ? 'checked' : '';
 
-        const renderEkspDropdown = (scanObj) => {
-            const optsList = baseEkspOptions.includes(scanObj.ekspedisi) ? baseEkspOptions : [scanObj.ekspedisi, ...baseEkspOptions];
-            return `<select onchange="changeSingleScanEkspedisi(${scanObj.id}, this.value)" class="bg-slate-800 border border-slate-600 rounded px-1.5 py-0.5 text-[11px] text-slate-200">${optsList.map(e => `<option value="${e}" ${scanObj.ekspedisi === e ? 'selected' : ''}>${e}</option>`).join('')}</select>`;
-        };
-
-        if (r.type === 'PRE_DISPATCH_ONLY') {
+        if (!o && sc) {
             return `
-                <tr class="bg-amber-500/10 hover:bg-slate-800/60">
-                    <td class="p-3 text-center">${cbHtml}</td>
+                <tr class="bg-amber-950/20 hover:bg-slate-800/40">
+                    <td class="p-3 text-center"><input type="checkbox" class="monitor-row-check rounded" data-awb="${awb}" ${isChecked} onchange="toggleSingleMonitorCheckbox('${awb}', this.checked)"></td>
                     <td class="p-3 text-slate-500">${idx + 1}</td>
-                    <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">BLM INPUT</span></td>
-                    <td class="p-3 text-slate-400 italic">Menunggu inputan admin...</td>
-                    <td class="p-3 text-center"><span class="text-[11px] text-amber-300 font-semibold">Pre-Dispatch</span></td>
-                    <td class="p-3 bg-slate-900/60 font-mono space-y-1">
-                        <div class="font-bold text-slate-200 flex flex-wrap items-center gap-1.5"><span>${s.awb}</span>${renderEkspDropdown(s)}</div>
-                        <div class="text-sky-300 font-bold">${s.scanned_sku}</div>
-                        <div class="text-[10px] text-slate-500">PIC: ${s.pic_username}</div>
+                    <td class="p-3"><span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px]">KIRIM DULUAN</span></td>
+                    <td class="p-3 text-slate-400 italic font-mono">${awb} (Belum diinput Admin)</td>
+                    <td class="p-3 text-center"><span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px]">Menunggu Inputan</span></td>
+                    <td class="p-3 bg-slate-900/60 font-mono">
+                        <div class="font-bold text-slate-200">${sc.awb}</div>
+                        <div class="text-emerald-400">${sc.converted_sku} <span class="text-slate-400 font-sans">(${sc.ekspedisi} - ${sc.scanner_name || 'PIC'})</span></div>
                     </td>
-                    <td class="p-3 bg-slate-900/60 text-center"><span class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/20 text-amber-300">TERKIRIM DULUAN</span></td>
-                    <td class="p-3 text-center"><button onclick="openSingleDeleteModal('${s.awb}')" class="bg-rose-500/20 border border-rose-500/40 px-2.5 py-1 rounded text-[11px] text-rose-300">🗑️ Hapus</button></td>
+                    <td class="p-3 bg-slate-900/60 text-center"><span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[11px]">KIRIM DULUAN</span></td>
+                    <td class="p-3 text-center">
+                        <button type="button" onclick="openSingleDeleteModal('${awb}')" class="text-xs bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 px-2 py-1 rounded">🗑️ Hapus</button>
+                    </td>
                 </tr>
             `;
         }
 
-        const o = r.order;
-        const isWrongEksp = s && o.ekspedisi !== s.ekspedisi;
-        const rowHighlight = isWrongEksp ? 'bg-amber-500/15' : o.is_revised ? 'bg-amber-500/10' : (o.fulfillment_status === 'CEK_ULANG' ? 'bg-rose-500/10' : 'hover:bg-slate-800/40');
-        const srcBadge = o.source === 'ANA' ? 'bg-slate-700 text-slate-200' : o.source === 'KILAT' ? 'bg-amber-500/20 text-amber-300' : 'bg-purple-500/20 text-purple-300';
-        const inputStatusBadge = o.fulfillment_status === 'TERPENUHI' ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/20 text-emerald-300">Terpenuhi</span>`
-            : o.fulfillment_status === 'CEK_ULANG' ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-500/20 text-rose-300">Cek Ulang</span>`
-            : `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-800 text-slate-400">Belum</span>`;
+        const badgeStatus = o.fulfillment_status === 'TERPENUHI'
+            ? `<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[11px]">TERPENUHI</span>`
+            : o.fulfillment_status === 'CEK_ULANG'
+                ? `<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold text-[11px]">CEK ULANG</span>`
+                : `<span class="px-2 py-0.5 rounded bg-slate-800 text-slate-400 text-[11px]">BELUM</span>`;
 
-        let scanCellHtml = `<span class="text-slate-600 italic">Menunggu scan...</span>`, scanStatusHtml = `-`;
-        if (s) {
-            const isMatch = o.canonical_key === s.canonical_key;
-            scanCellHtml = `
-                <div class="font-bold text-slate-200 flex flex-wrap items-center gap-1.5"><span>${s.awb}</span>${renderEkspDropdown(s)}</div>
-                <div class="${isMatch ? 'text-emerald-400' : 'text-rose-400 font-bold'}">${s.scanned_sku}</div>
-                <div class="text-[10px] text-slate-500">PIC: ${s.pic_username}</div>
-                ${isWrongEksp ? `<div class="text-[10px] text-amber-300 font-bold mt-0.5">⚠️ Salah Ekspedisi (Seharusnya: ${o.ekspedisi})</div>` : ''}
-            `;
-            scanStatusHtml = isMatch ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/20 text-emerald-300">BENAR</span>` : `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-500/20 text-rose-300">SALAH</span>`;
-        }
+        const scanCol = sc
+            ? `<div class="font-mono font-bold text-slate-200">${sc.awb}</div>
+               <div class="font-mono ${sc.validation_status === 'BENAR' ? 'text-emerald-400' : 'text-rose-400'}">${sc.converted_sku}</div>
+               <div class="text-[10px] ${isWrongEksp ? 'text-amber-300 font-bold' : 'text-slate-400'}">
+                   Eksp Scan: <b>${sc.ekspedisi}</b> ${isWrongEksp ? '⚠️ BEDA EKSPEDISI!' : ''} • PIC: ${sc.scanner_name || '-'}
+               </div>`
+            : `<span class="text-slate-600 italic">Belum di-scan gudang</span>`;
+
+        const scanStatusBadge = !sc ? '-'
+            : sc.validation_status === 'BENAR'
+                ? `<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold text-[11px]">BENAR</span>`
+                : `<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold text-[11px]">SALAH</span>`;
 
         return `
-            <tr class="${rowHighlight}">
-                <td class="p-3 text-center">${cbHtml}</td>
+            <tr class="${isWrongEksp ? 'bg-amber-950/15' : ''} hover:bg-slate-800/40">
+                <td class="p-3 text-center"><input type="checkbox" class="monitor-row-check rounded" data-awb="${awb}" ${isChecked} onchange="toggleSingleMonitorCheckbox('${awb}', this.checked)"></td>
                 <td class="p-3 text-slate-500">${idx + 1}</td>
-                <td class="p-3 space-y-1">
-                    <div><span class="px-2 py-0.5 rounded text-[10px] font-bold ${srcBadge}">${o.source}</span> ${o.is_locked ? '🔒' : ''}</div>
-                    <div class="text-[11px] font-semibold text-slate-300">${o.cv_pt}</div>
+                <td class="p-3">
+                    <div class="font-bold text-slate-200">${o.cv_pt}</div>
+                    <div class="text-[10px] text-sky-400 font-semibold">${o.source} • ${o.ekspedisi}</div>
+                    ${o.is_locked ? `<span class="inline-block mt-0.5 text-[10px] bg-amber-500/20 text-amber-300 px-1.5 rounded">🔒 Terkunci</span>` : ''}
                 </td>
                 <td class="p-3 font-mono">
-                    <div class="font-bold text-white">${o.awb} <span class="text-slate-400 font-normal">| ${o.ekspedisi}</span></div>
-                    ${o.order_number ? `<div class="text-[10px] text-slate-400">No. Pesanan: ${o.order_number}</div>` : ''}
+                    <div class="font-bold text-white">${o.awb}</div>
+                    ${o.order_number ? `<div class="text-[10px] text-slate-400">Pesanan/Kode: ${o.order_number}</div>` : ''}
                     <div class="text-sky-300 font-bold">${o.converted_sku}</div>
+                    ${o.is_revised ? `<div class="text-[10px] text-amber-300 font-sans mt-0.5">⚠️ ${o.revision_note}</div>` : ''}
                 </td>
-                <td class="p-3 text-center">${inputStatusBadge}</td>
-                <td class="p-3 bg-slate-900/50 font-mono space-y-0.5">${scanCellHtml}</td>
-                <td class="p-3 bg-slate-900/50 text-center">${scanStatusHtml}</td>
+                <td class="p-3 text-center">${badgeStatus}</td>
+                <td class="p-3 bg-slate-900/50">${scanCol}</td>
+                <td class="p-3 bg-slate-900/50 text-center">${scanStatusBadge}</td>
                 <td class="p-3 text-center">
-                    <div class="flex items-center justify-center gap-1">
-                        <button onclick="openEditOrderModal(${o.id})" class="bg-slate-800 border border-slate-700 px-2 py-1 rounded text-[11px] text-amber-300">✏️</button>
-                        <button onclick="openSingleDeleteModal('${o.awb}')" class="bg-rose-500/20 border border-rose-500/40 px-2 py-1 rounded text-[11px] text-rose-300">🗑️</button>
+                    <div class="flex flex-col gap-1 items-center">
+                        <button type="button" onclick="openEditOrderModal('${o.id}')" class="w-full text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 rounded text-amber-300">✏️ Edit</button>
+                        <button type="button" onclick="openSingleDeleteModal('${o.awb}')" class="w-full text-xs bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/40 px-2 py-1 rounded text-rose-300">🗑️ Hapus</button>
                     </div>
                 </td>
             </tr>
         `;
     }).join('');
+
+    updateSelectionUi(filtered);
 }
 
+// =====================================================================
+// COPY WA RESI BELUM TERPENUHI
+// =====================================================================
+function copyUnfulfilledToWa() {
+    const unfulfilled = getFilteredOrders().filter(o => o.fulfillment_status === 'BELUM');
+    if (unfulfilled.length === 0) {
+        return alert('Semua inputan hari ini sudah terpenuhi / ter-scan!');
+    }
+
+    const lines = [
+        `*DAFTAR RESI BELUM TER-SCAN (${selectedDate})*`,
+        `Filter: ${activeCvFilter === 'ALL' ? 'Semua CV/PT' : activeCvFilter} | Total: ${unfulfilled.length} Paket`,
+        `--------------------------------`
+    ];
+    unfulfilled.forEach((o, i) => {
+        lines.push(`${i + 1}. *${o.awb}* | ${o.converted_sku} | ${o.ekspedisi} (${o.cv_pt})`);
+    });
+
+    navigator.clipboard.writeText(lines.join('\n')).then(() => {
+        alert(`Berhasil menyalin ${unfulfilled.length} resi yang belum ter-scan ke clipboard (siap paste ke WhatsApp)!`);
+    });
+}
+
+// =====================================================================
+// CHECKBOX & BATCH AKSI (UBAH CV/PT, UBAH EKSPEDISI & HAPUS)
+// =====================================================================
+function toggleSingleMonitorCheckbox(awb, checked) {
+    if (checked) selectedMonitorAwbs.add(awb);
+    else selectedMonitorAwbs.delete(awb);
+    updateSelectionUi();
+}
+
+function toggleAllMonitorCheckboxes(checked) {
+    document.querySelectorAll('.monitor-row-check').forEach(cb => {
+        const awb = cb.getAttribute('data-awb');
+        cb.checked = checked;
+        if (checked) selectedMonitorAwbs.add(awb);
+        else selectedMonitorAwbs.delete(awb);
+    });
+    updateSelectionUi();
+}
+
+function clearRowSelection() {
+    selectedMonitorAwbs.clear();
+    const headCb = document.getElementById('checkAllMonitorRows');
+    if (headCb) headCb.checked = false;
+    document.querySelectorAll('.monitor-row-check').forEach(cb => { cb.checked = false; });
+    updateSelectionUi();
+}
+
+function selectAllWrongEkspedisi() {
+    const mergedRows = buildMonitorMergedRows();
+    let count = 0;
+    mergedRows.forEach(r => {
+        if (r.isWrongEksp) {
+            selectedMonitorAwbs.add(r.awb);
+            count++;
+        }
+    });
+    renderMonitorTable();
+    if (count === 0) {
+        alert('Tidak ada resi dengan salah penetapan ekspedisi pada filter aktif saat ini.');
+    }
+}
+
+function updateSelectionUi(visibleRows) {
+    const countEl = document.getElementById('selectedRowCount');
+    if (countEl) countEl.textContent = selectedMonitorAwbs.size;
+
+    const headCb = document.getElementById('checkAllMonitorRows');
+    if (headCb && Array.isArray(visibleRows) && visibleRows.length > 0) {
+        headCb.checked = visibleRows.every(r => selectedMonitorAwbs.has(r.awb));
+    }
+}
+
+async function applyBatchChangeCvPt() {
+    if (selectedMonitorAwbs.size === 0) {
+        return alert('Centang minimal satu resi terlebih dahulu!');
+    }
+    const newCv = document.getElementById('batchTargetCvInput').value.trim().toUpperCase();
+    if (!newCv) {
+        return alert('Ketik nama CV/PT tujuan terlebih dahulu (misal: CV SNM)!');
+    }
+
+    const awbList = Array.from(selectedMonitorAwbs);
+    const ordersToUpdate = allOrders.filter(o => awbList.includes(o.awb));
+    const scansToUpdate = allScans.filter(s => awbList.includes(s.awb));
+
+    if (!confirm(`Ubah CV/PT menjadi "${newCv}" untuk ${awbList.length} resi terpilih?`)) return;
+
+    if (ordersToUpdate.length > 0) {
+        await db.from('orders').update({ cv_pt: newCv }).in('id', ordersToUpdate.map(o => o.id));
+    }
+    if (scansToUpdate.length > 0) {
+        await db.from('scans').update({ cv_pt: newCv }).in('id', scansToUpdate.map(s => s.id));
+    }
+
+    document.getElementById('batchTargetCvInput').value = '';
+    clearRowSelection();
+    await reloadDashboard();
+    alert(`Berhasil mengubah CV/PT menjadi "${newCv}" untuk ${awbList.length} resi.`);
+}
+
+async function applyBatchChangeScanEkspedisi() {
+    if (selectedMonitorAwbs.size === 0) {
+        return alert('Centang minimal satu resi terlebih dahulu!');
+    }
+    const targetEksp = document.getElementById('batchTargetEkspSelect').value;
+    if (!targetEksp) {
+        return alert('Pilih ekspedisi tujuan pada dropdown terlebih dahulu!');
+    }
+
+    const awbList = Array.from(selectedMonitorAwbs);
+    const scansToUpdate = allScans.filter(s => awbList.includes(s.awb));
+    if (scansToUpdate.length === 0) {
+        return alert('Resi yang dipilih belum memiliki data hasil scan user.');
+    }
+
+    if (!confirm(`Ubah ekspedisi hasil scan menjadi "${targetEksp}" untuk ${scansToUpdate.length} resi terpilih?`)) return;
+
+    const scanIds = scansToUpdate.map(s => s.id);
+    const { error } = await db.from('scans')
+        .update({ ekspedisi: targetEksp })
+        .in('id', scanIds);
+
+    if (error) return alert('Gagal mengubah ekspedisi scan: ' + error.message);
+
+    clearRowSelection();
+    await reloadDashboard();
+    alert(`Berhasil mengubah ekspedisi hasil scan menjadi "${targetEksp}" untuk ${scansToUpdate.length} resi.`);
+}
+
+// =====================================================================
+// HAPUS SATUAN & BATCH (DENGAN OPSI HAPUS HASIL SCAN / INPUTAN)
+// =====================================================================
+function openSingleDeleteModal(awb) {
+    openDeleteModalForAwbs([awb]);
+}
+
+function openBatchDeleteModal() {
+    if (selectedMonitorAwbs.size === 0) {
+        return alert('Centang minimal satu resi terlebih dahulu untuk dihapus!');
+    }
+    openDeleteModalForAwbs(Array.from(selectedMonitorAwbs));
+}
+
+function openDeleteModalForAwbs(awbList) {
+    const matchedOrders = allOrders.filter(o => awbList.includes(o.awb));
+    const matchedScans = allScans.filter(s => awbList.includes(s.awb));
+
+    pendingDeleteTargets = {
+        awbs: awbList,
+        orderIds: matchedOrders.map(o => o.id),
+        scanIds: matchedScans.map(s => s.id)
+    };
+
+    document.getElementById('deleteModalSummaryText').textContent = `Resi terpilih: ${awbList.length} resi`;
+    document.getElementById('deleteModalAwbPreview').textContent = awbList.join(', ');
+    document.getElementById('delScanCountBadge').textContent = matchedScans.length;
+    document.getElementById('delOrderCountBadge').textContent = matchedOrders.length;
+
+    const chkScan = document.getElementById('delCheckScan');
+    const chkOrder = document.getElementById('delCheckOrder');
+    const wrapScan = document.getElementById('deleteOptScanWrap');
+    const wrapOrder = document.getElementById('deleteOptOrderWrap');
+
+    if (matchedScans.length > 0) {
+        chkScan.disabled = false;
+        chkScan.checked = true;
+        wrapScan.classList.remove('opacity-50');
+    } else {
+        chkScan.disabled = true;
+        chkScan.checked = false;
+        wrapScan.classList.add('opacity-50');
+    }
+
+    if (matchedOrders.length > 0) {
+        chkOrder.disabled = false;
+        chkOrder.checked = matchedScans.length === 0;
+        wrapOrder.classList.remove('opacity-50');
+    } else {
+        chkOrder.disabled = true;
+        chkOrder.checked = false;
+        wrapOrder.classList.add('opacity-50');
+    }
+
+    document.getElementById('deleteConfirmModal').classList.remove('hidden');
+}
+
+function closeDeleteModal() {
+    document.getElementById('deleteConfirmModal').classList.add('hidden');
+}
+
+async function executeDeleteSelectedData() {
+    const delScan = document.getElementById('delCheckScan').checked;
+    const delOrder = document.getElementById('delCheckOrder').checked;
+
+    if (!delScan && !delOrder) {
+        return alert('Pilih minimal satu jenis data yang ingin dihapus (Hasil Scan atau Inputan Target)!');
+    }
+
+    const btn = document.getElementById('btnConfirmDeleteExec');
+    btn.disabled = true;
+    btn.textContent = 'Menghapus...';
+
+    try {
+        if (delScan && pendingDeleteTargets.scanIds.length > 0) {
+            const { error: scanErr } = await db.from('scans')
+                .delete()
+                .in('id', pendingDeleteTargets.scanIds);
+            if (scanErr) throw scanErr;
+
+            if (!delOrder && pendingDeleteTargets.orderIds.length > 0) {
+                const { error: resetErr } = await db.from('orders')
+                    .update({
+                        fulfillment_status: 'BELUM',
+                        actual_scan_date: null,
+                        is_pre_dispatch_matched: false
+                    })
+                    .in('id', pendingDeleteTargets.orderIds);
+                if (resetErr) throw resetErr;
+            }
+        }
+
+        if (delOrder && pendingDeleteTargets.orderIds.length > 0) {
+            const { error: ordErr } = await db.from('orders')
+                .delete()
+                .in('id', pendingDeleteTargets.orderIds);
+            if (ordErr) throw ordErr;
+        }
+
+        closeDeleteModal();
+        clearRowSelection();
+        await reloadDashboard();
+        alert('Data berhasil dihapus sesuai pilihan Anda.');
+    } catch (err) {
+        alert('Gagal menghapus data: ' + err.message);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '🗑️ Hapus Sekarang';
+    }
+}
+
+// =====================================================================
+// EDIT & KUNCI TARGET ORDER
+// =====================================================================
 function openEditOrderModal(orderId) {
     const order = allOrders.find(o => o.id === orderId);
     if (!order) return;
+
     editingOrderObj = order;
+    editingMatchedScanObj = allScans.find(s => s.awb === order.awb) || null;
+
     document.getElementById('editModalAwb').textContent = order.awb;
     document.getElementById('editModalCurrentSku').textContent = order.converted_sku;
     document.getElementById('editModalCv').value = order.cv_pt;
     document.getElementById('editModalEksp').value = order.ekspedisi;
     document.getElementById('editModalLockCheck').checked = true;
 
-    const scan = allScans.find(s => s.awb === order.awb);
-    if (scan) {
-        document.getElementById('editModalScanHint').textContent = `Hasil Scan User: ${scan.scanned_sku}`;
-        document.getElementById('editModalScanHint').classList.remove('hidden');
-        document.getElementById('editQuickUseScanWrap').classList.remove('hidden');
+    const hintEl = document.getElementById('editModalScanHint');
+    const quickWrap = document.getElementById('editQuickUseScanWrap');
+    if (editingMatchedScanObj) {
+        hintEl.textContent = `Versi Scan User: ${editingMatchedScanObj.converted_sku}`;
+        hintEl.classList.remove('hidden');
+        quickWrap.classList.remove('hidden');
     } else {
-        document.getElementById('editModalScanHint').classList.add('hidden');
-        document.getElementById('editQuickUseScanWrap').classList.add('hidden');
+        hintEl.classList.add('hidden');
+        quickWrap.classList.add('hidden');
     }
 
     const container = document.getElementById('editSkuRowsContainer');
@@ -478,66 +723,292 @@ function openEditOrderModal(orderId) {
     document.getElementById('editOrderModal').classList.remove('hidden');
 }
 
-function addEditSkuRow(skuVal = '', qtyVal = 1) {
+function addEditSkuRow(skuVal, qtyVal) {
     const div = document.createElement('div');
     div.className = 'flex gap-2 edit-sku-row';
-    div.innerHTML = `<input type="text" value="${skuVal}" class="ed-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono uppercase"><input type="number" value="${qtyVal}" min="1" class="ed-qty w-20 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs">`;
+    div.innerHTML = `
+        <input type="text" value="${skuVal}" placeholder="SKU Fisik" class="edit-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono uppercase">
+        <input type="number" value="${qtyVal}" min="1" class="edit-qty w-20 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs">
+        <button type="button" onclick="this.parentElement.remove()" class="text-rose-400 px-2">✕</button>
+    `;
     document.getElementById('editSkuRowsContainer').appendChild(div);
 }
 
 function applyScannedVersionToEdit() {
-    if (!editingOrderObj) return;
-    const scan = allScans.find(s => s.awb === editingOrderObj.awb);
-    if (!scan) return;
+    if (!editingMatchedScanObj) return;
     const container = document.getElementById('editSkuRowsContainer');
     container.innerHTML = '';
-    (scan.parsed_items || []).forEach(it => addEditSkuRow(it.sku, it.qty));
+    (editingMatchedScanObj.scanned_items || []).forEach(it => addEditSkuRow(it.sku, it.qty));
 }
 
-function closeEditModal() { document.getElementById('editOrderModal').classList.add('hidden'); editingOrderObj = null; }
+function closeEditModal() {
+    document.getElementById('editOrderModal').classList.add('hidden');
+}
 
 async function saveEditedOrder() {
     if (!editingOrderObj) return;
-    const newItems = [];
-    document.querySelectorAll('#editSkuRowsContainer .edit-sku-row').forEach(r => {
-        const sku = r.querySelector('.ed-sku').value.trim().toUpperCase();
-        const qty = parseInt(r.querySelector('.ed-qty').value, 10) || 0;
-        if (sku && qty > 0) newItems.push({ sku, qty });
-    });
-    if (newItems.length === 0) return alert('Minimal harus ada 1 SKU dengan Qty > 0');
+    const newCv = document.getElementById('editModalCv').value.trim().toUpperCase() || 'UMUM';
+    const newEksp = document.getElementById('editModalEksp').value.trim().toUpperCase() || 'UMUM';
+    const isLocked = document.getElementById('editModalLockCheck').checked;
 
-    const newConverted = buildConvertedSkuLabel(newItems);
-    const newCanonical = buildCanonicalKey(newItems);
-    const scan = allScans.find(s => s.awb === editingOrderObj.awb);
+    const itemMap = {};
+    document.querySelectorAll('#editSkuRowsContainer .edit-sku-row').forEach(row => {
+        const rawSku = row.querySelector('.edit-sku').value.trim().toUpperCase();
+        const qty = parseInt(row.querySelector('.edit-qty').value, 10) || 1;
+        if (!rawSku) return;
+        const parsed = parseSingleTokenAgainstMaster(rawSku, qty);
+        if (parsed) {
+            itemMap[parsed.sku] = (itemMap[parsed.sku] || 0) + parsed.qty;
+        }
+    });
+
+    const itemsArr = Object.keys(itemMap).map(sku => ({ sku, qty: itemMap[sku] }));
+    if (itemsArr.length === 0) return alert('Isi minimal satu SKU Utama yang valid!');
+
+    const convertedSku = buildConvertedSkuLabel(itemsArr);
+    const canonicalKey = buildCanonicalKey(itemsArr);
+
     let newStatus = editingOrderObj.fulfillment_status;
-    if (scan) {
-        newStatus = scan.canonical_key === newCanonical ? 'TERPENUHI' : 'CEK_ULANG';
-        await db.from('scans').update({ validation_status: scan.canonical_key === newCanonical ? 'BENAR' : 'SALAH' }).eq('id', scan.id);
+    if (editingMatchedScanObj) {
+        const isMatch = editingMatchedScanObj.canonical_key === canonicalKey;
+        newStatus = isMatch ? 'TERPENUHI' : 'CEK_ULANG';
+        await db.from('scans').update({ validation_status: isMatch ? 'BENAR' : 'SALAH', cv_pt: newCv }).eq('id', editingMatchedScanObj.id);
     }
 
     await db.from('orders').update({
-        raw_items: newItems,
-        converted_sku: newConverted,
-        canonical_key: newCanonical,
-        cv_pt: document.getElementById('editModalCv').value.trim().toUpperCase() || 'UMUM',
-        ekspedisi: document.getElementById('editModalEksp').value.trim().toUpperCase() || 'UMUM',
-        is_locked: document.getElementById('editModalLockCheck').checked,
-        fulfillment_status: newStatus,
-        updated_at: new Date().toISOString()
+        cv_pt: newCv,
+        ekspedisi: newEksp,
+        raw_items: itemsArr,
+        converted_sku: convertedSku,
+        canonical_key: canonicalKey,
+        is_locked: isLocked,
+        is_revised: true,
+        revision_note: `Koreksi Admin: ${editingOrderObj.converted_sku} -> ${convertedSku}`,
+        fulfillment_status: newStatus
     }).eq('id', editingOrderObj.id);
 
     closeEditModal();
     await reloadDashboard();
 }
 
-function setupAdminRealtime() {
-    if (realtimeChannel) return;
-    try {
-        realtimeChannel = db.channel('wms-admin-realtime')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => reloadDashboard())
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => reloadDashboard())
-            .subscribe();
-    } catch (e) {}
+// =====================================================================
+// TUTUP BUKU HARIAN, BACKUP EXCEL 4-SHEET, PILIH TITIPAN & CLEANUP
+// =====================================================================
+async function openCloseBookModal(fromStaleBanner = false) {
+    const todayIso = getLocalTodayIso();
+    closeBookSourceDate = selectedDate;
+
+    // Jika dibuka dari banner pergantian hari (00:00 WIB), cari tanggal terlama yang masih tersisa
+    if (fromStaleBanner) {
+        const { data: oldestOrder } = await db.from('orders')
+            .select('session_date')
+            .lt('session_date', todayIso)
+            .order('session_date', { ascending: true })
+            .limit(1);
+        const { data: oldestScan } = await db.from('scans')
+            .select('scan_date')
+            .lt('scan_date', todayIso)
+            .order('scan_date', { ascending: true })
+            .limit(1);
+
+        const candidateDates = [];
+        if (oldestOrder && oldestOrder[0]) candidateDates.push(oldestOrder[0].session_date);
+        if (oldestScan && oldestScan[0]) candidateDates.push(oldestScan[0].scan_date);
+        candidateDates.sort();
+        if (candidateDates.length > 0) {
+            closeBookSourceDate = candidateDates[0];
+            document.getElementById('sessionDatePicker').value = closeBookSourceDate;
+            await reloadDashboard();
+        }
+    }
+
+    const targetNextDate = getNextIsoDate(closeBookSourceDate);
+    document.getElementById('carryOverTargetDateLabel').textContent = targetNextDate;
+
+    const orderAwbSet = new Set(allOrders.map(o => o.awb));
+    const unfulfilledOrders = allOrders.filter(o => o.fulfillment_status !== 'TERPENUHI');
+    const pendingInputScans = allScans.filter(s => !orderAwbSet.has(s.awb));
+
+    const container = document.getElementById('carryOverCandidatesContainer');
+    const itemsHtml = [];
+
+    unfulfilledOrders.forEach(o => {
+        itemsHtml.push(`
+            <label class="flex items-center justify-between gap-2 p-2.5 hover:bg-slate-800/60 cursor-pointer">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <input type="checkbox" class="carry-over-check rounded text-amber-500" data-type="ORDER" data-id="${o.id}" checked onchange="updateCarryOverSelectedCount()">
+                    <div class="min-w-0">
+                        <div class="font-mono font-bold text-white">${o.awb} <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 font-sans">INPUTAN ${o.fulfillment_status}</span></div>
+                        <div class="text-[11px] text-slate-400 truncate">${o.converted_sku} • ${o.ekspedisi} (${o.cv_pt})</div>
+                    </div>
+                </div>
+            </label>
+        `);
+    });
+
+    pendingInputScans.forEach(s => {
+        itemsHtml.push(`
+            <label class="flex items-center justify-between gap-2 p-2.5 hover:bg-slate-800/60 cursor-pointer bg-amber-950/15">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <input type="checkbox" class="carry-over-check rounded text-amber-500" data-type="SCAN" data-id="${s.id}" checked onchange="updateCarryOverSelectedCount()">
+                    <div class="min-w-0">
+                        <div class="font-mono font-bold text-amber-200">${s.awb} <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-sans">KIRIM DULUAN (BELUM DIINPUT)</span></div>
+                        <div class="text-[11px] text-slate-400 truncate">Scan PIC: ${s.converted_sku} • ${s.ekspedisi} (${s.scanner_name || 'PIC'})</div>
+                    </div>
+                </div>
+            </label>
+        `);
+    });
+
+    if (itemsHtml.length === 0) {
+        container.innerHTML = `<div class="p-4 text-center text-emerald-400 font-semibold">Semua resi hari ini sudah klop 100%! Tidak ada resi titipan yang perlu dibawa ke besok.</div>`;
+    } else {
+        container.innerHTML = itemsHtml.join('');
+    }
+
+    updateCarryOverSelectedCount();
+    document.getElementById('closeBookModal').classList.remove('hidden');
 }
 
-initAdmin();
+function closeCloseBookModal() {
+    document.getElementById('closeBookModal').classList.add('hidden');
+}
+
+function toggleAllCarryOverCandidates(checked) {
+    document.querySelectorAll('.carry-over-check').forEach(cb => { cb.checked = checked; });
+    updateCarryOverSelectedCount();
+}
+
+function updateCarryOverSelectedCount() {
+    const checkedCount = document.querySelectorAll('.carry-over-check:checked').length;
+    const countEl = document.getElementById('carryOverSelectedCount');
+    if (countEl) countEl.textContent = checkedCount;
+}
+
+function downloadDailyBackupExcel() {
+    const wb = XLSX.utils.book_new();
+
+    // Sheet 1: Inputan Target
+    const sheetOrders = allOrders.map((o, i) => ({
+        No: i + 1,
+        Tanggal: o.session_date,
+        Sumber: o.source,
+        CV_PT: o.cv_pt,
+        Resi: o.awb,
+        No_Pesanan: o.order_number || '',
+        SKU_Target: o.converted_sku,
+        Ekspedisi: o.ekspedisi,
+        Status: o.fulfillment_status,
+        Catatan: o.revision_note || ''
+    }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetOrders.length ? sheetOrders : [{ Info: 'Kosong' }]), '1_Inputan_Target');
+
+    // Sheet 2: Hasil Scan Aktual
+    const sheetScans = allScans.map((s, i) => ({
+        No: i + 1,
+        Tanggal_Scan: s.scan_date,
+        CV_PT: s.cv_pt,
+        Resi: s.awb,
+        SKU_Aktual: s.converted_sku,
+        Ekspedisi: s.ekspedisi,
+        Status_Validasi: s.validation_status,
+        PIC_Scanner: s.scanner_name || ''
+    }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetScans.length ? sheetScans : [{ Info: 'Kosong' }]), '2_Hasil_Scan_Aktual');
+
+    // Sheet 3: Rekap Produk Murni
+    const prodMap = {};
+    allOrders.forEach(o => {
+        (o.raw_items || []).forEach(it => {
+            if (!prodMap[it.sku]) prodMap[it.sku] = { SKU: it.sku, Target: 0, Aktual: 0 };
+            prodMap[it.sku].Target += it.qty;
+        });
+    });
+    allScans.forEach(s => {
+        if (s.validation_status === 'SALAH') return;
+        (s.scanned_items || []).forEach(it => {
+            if (!prodMap[it.sku]) prodMap[it.sku] = { SKU: it.sku, Target: 0, Aktual: 0 };
+            prodMap[it.sku].Aktual += it.qty;
+        });
+    });
+    const sheetProd = Object.values(prodMap).sort((a, b) => a.SKU.localeCompare(b.SKU)).map((p, i) => ({
+        No: i + 1,
+        SKU_Murni: p.SKU,
+        Target_Inputan: p.Target,
+        Aktual_Keluar: p.Aktual,
+        Selisih: p.Aktual - p.Target
+    }));
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetProd.length ? sheetProd : [{ Info: 'Kosong' }]), '3_Laporan_Produk');
+
+    XLSX.writeFile(wb, `Backup_WMS_Nashir_${closeBookSourceDate || selectedDate}.xlsx`);
+}
+
+async function executeDailyCloseAndCleanup() {
+    const srcDate = closeBookSourceDate || selectedDate;
+    const nextDate = getNextIsoDate(srcDate);
+
+    const keepOrderIds = [];
+    const keepScanIds = [];
+    document.querySelectorAll('.carry-over-check:checked').forEach(cb => {
+        const type = cb.getAttribute('data-type');
+        const id = cb.getAttribute('data-id');
+        if (type === 'ORDER') keepOrderIds.push(id);
+        if (type === 'SCAN') keepScanIds.push(id);
+    });
+
+    if (!confirm(`Konfirmasi Tutup Buku (${srcDate}):\n\n1. File Backup Excel akan otomatis diunduh.\n2. ${keepOrderIds.length} Inputan & ${keepScanIds.length} Scan Titipan dipindahkan ke tanggal ${nextDate}.\n3. Seluruh transaksi selesai lainnya pada tanggal ${srcDate} akan DIHAPUS BERSIH dari database (Master SKU & Kamus tetap utuh).\n\nLanjutkan?`)) {
+        return;
+    }
+
+    const btn = document.getElementById('btnExecCloseBook');
+    btn.disabled = true;
+    btn.textContent = 'Memproses Tutup Buku...';
+
+    try {
+        // 1. Download Backup Excel terlebih dahulu
+        downloadDailyBackupExcel();
+
+        // 2. Pindahkan item titipan yang dicentang ke tanggal besok
+        if (keepOrderIds.length > 0) {
+            const { error: mvOrdErr } = await db.from('orders')
+                .update({
+                    session_date: nextDate,
+                    revision_note: `Titipan dari ${srcDate}`
+                })
+                .in('id', keepOrderIds);
+            if (mvOrdErr) throw mvOrdErr;
+        }
+
+        if (keepScanIds.length > 0) {
+            const { error: mvScanErr } = await db.from('scans')
+                .update({ scan_date: nextDate })
+                .in('id', keepScanIds);
+            if (mvScanErr) throw mvScanErr;
+        }
+
+        // 3. Bersihkan semua transaksi tersisa pada tanggal srcDate (dan tanggal lebih lama jika ada)
+        const { error: delOrdErr } = await db.from('orders')
+            .delete()
+            .lte('session_date', srcDate);
+        if (delOrdErr) throw delOrdErr;
+
+        const { error: delScanErr } = await db.from('scans')
+            .delete()
+            .lte('scan_date', srcDate);
+        if (delScanErr) throw delScanErr;
+
+        closeCloseBookModal();
+
+        // Arahkan date picker ke hari ini / tanggal aktif terbaru
+        const todayIso = getLocalTodayIso();
+        document.getElementById('sessionDatePicker').value = todayIso;
+        await reloadDashboard();
+
+        alert(`Tutup Buku Selesai!\n• Database transaksi lama sudah dibersihkan.\n• ${keepOrderIds.length + keepScanIds.length} resi titipan dipindahkan ke ${nextDate}.\n• Master SKU & Kamus tetap tersimpan aman.`);
+    } catch (err) {
+        alert('Terjadi kesalahan saat Tutup Buku: ' + err.message);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '🧹 Backup, Pertahankan Pilihan & Bersihkan Hari Ini';
+    }
+}
