@@ -117,7 +117,6 @@
 
             <!-- PANEL SHORTCUT REALTIME: BELUM DIINPUT & SALAH SKU -->
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                <!-- Shortcut 1: Belum Diinput (Hasil Scan Ada, Inputan Belum Ada) -->
                 <div class="bg-slate-900 border border-amber-500/40 rounded-xl p-3 space-y-2">
                     <div class="flex items-center justify-between">
                         <div class="flex items-center gap-2">
@@ -135,7 +134,6 @@
                     </div>
                 </div>
 
-                <!-- Shortcut 2: Salah SKU (Realtime Mismatch Monitor) -->
                 <div class="bg-slate-900 border border-rose-500/40 rounded-xl p-3 space-y-2">
                     <div class="flex items-center justify-between">
                         <div class="flex items-center gap-2">
@@ -154,7 +152,7 @@
                 </div>
             </div>
 
-            <!-- Baris Filter Pencarian (2 Opsi: Inputan / Hasil Scan / Keduanya) & Carry Over -->
+            <!-- Baris Filter Pencarian & Carry Over -->
             <div class="flex flex-wrap justify-between items-center gap-2 bg-slate-900 p-3 rounded-xl border border-slate-800">
                 <div class="flex flex-wrap items-center gap-2">
                     <div class="flex items-center bg-slate-800 border border-slate-700 rounded-lg overflow-hidden">
@@ -191,7 +189,7 @@
                 </div>
             </div>
 
-            <!-- Bilah Aksi Batch (Centang Box -> Ubah Ekspedisi / Hapus Terpilih) -->
+            <!-- Bilah Aksi Batch -->
             <div class="flex flex-wrap justify-between items-center gap-2 bg-slate-900/90 border border-slate-800 px-3 py-2.5 rounded-xl text-xs">
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="text-slate-400">Terpilih: <b id="selectedRowCount" class="text-emerald-400">0</b> Resi</span>
@@ -306,14 +304,16 @@
                 </button>
             </div>
 
-            <!-- Jalur 3: Inputan PDF -->
+            <!-- Jalur 3: Inputan PDF (Instan & Sameday Tokopedia PLUS & Shopee) -->
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col justify-between space-y-3">
                 <div>
                     <div class="flex items-center justify-between mb-1">
                         <h2 class="font-bold text-sm text-purple-400">3. Inputan PDF (Instan & Sameday)</h2>
-                        <span class="text-[10px] bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded">Auto-Parse Label</span>
+                        <span class="text-[10px] bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded">Smart Label Parser</span>
                     </div>
-                    <p class="text-[11px] text-slate-400 mb-3">Upload PDF resi Instan/Sameday untuk mengekstrak No. Resi, Pesanan, dan SKU (tetap bisa diedit setelah masuk).</p>
+                    <p class="text-[11px] text-slate-400 mb-3">
+                        Mendukung <b>Tokopedia PLUS</b> (prioritas <b>Seller SKU</b> &amp; Resi = <b>Nomor Order</b>, No. Pesanan = <b>Kode Pengambilan</b>) &amp; <b>Shopee Instan/Sameday</b> (SKU + pengali Qty).
+                    </p>
                     <div class="mb-2">
                         <label class="block text-[11px] text-slate-400 mb-1">CV/PT Batch PDF (Manual atau AUTO):</label>
                         <input type="text" id="pdfDefaultCv" value="CV SNM" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs uppercase">
@@ -337,18 +337,21 @@
         <section id="tabSku" class="tab-panel hidden grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
                 <h2 class="font-bold text-sm text-emerald-400">Daftarkan / Ubah Kode SKU Marketplace & PDF</h2>
-                <p class="text-xs text-slate-400">Contoh: Kode <code class="text-amber-300">XYZ662</code> diterjemahkan menjadi <code class="text-emerald-300">XYZT</code> (Qty 2) + <code class="text-emerald-300">XYZO</code> (Qty 1).</p>
+                <div class="text-xs text-slate-400 space-y-1 bg-slate-950 p-2.5 rounded-lg border border-slate-800">
+                    <div>• Contoh 1: Kode <code class="text-amber-300">HL10(3+1)</code> → isi SKU fisik <code class="text-emerald-300">HL</code> Qty <code class="text-emerald-300">104</code> (jika Qty resi 1 = <b>HL104</b>, jika Qty resi 2 = otomatis <b>HL208</b> atau isi <code class="text-emerald-300">HL</code> sesuai satuan).</div>
+                    <div>• Contoh 2: Kode <code class="text-amber-300">XYZN-XYZN</code> → isi SKU fisik <code class="text-emerald-300">XYZN</code> Qty <code class="text-emerald-300">2</code> (hasil = <b>XYZN2</b>).</div>
+                </div>
 
                 <div>
                     <label class="block text-xs text-slate-400 mb-1">Kode Inputan (dari Excel Kilat / PDF):</label>
-                    <input type="text" id="mapRawCode" placeholder="Contoh: XYZ662 atau XYZ-005"
+                    <input type="text" id="mapRawCode" placeholder="Contoh: HL10(3+1) atau XYZN-XYZN"
                         class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
                 </div>
 
                 <div id="mapItemsContainer" class="space-y-2">
                     <div class="flex gap-2 map-item-row">
-                        <input type="text" placeholder="SKU Fisik Huruf (misal: XYZT)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
-                        <input type="number" value="1" min="1" class="map-qty w-20 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
+                        <input type="text" placeholder="SKU Fisik Huruf (misal: XYZN / HL)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
+                        <input type="number" value="1" min="1" class="map-qty w-24 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
                     </div>
                 </div>
 
@@ -369,7 +372,7 @@
                         <thead class="bg-slate-800 text-slate-400">
                             <tr>
                                 <th class="p-2">Kode Inputan</th>
-                                <th class="p-2">Hasil Konversi Gudang</th>
+                                <th class="p-2">Hasil Konversi (Per 1 Qty)</th>
                                 <th class="p-2 text-right">Aksi</th>
                             </tr>
                         </thead>
@@ -578,7 +581,6 @@
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
 
-        // Fallback helper aman jika belum tersedia di config.js
         function safeTodayStr() {
             if (typeof getTodayStr === 'function') return getTodayStr();
             const d = new Date();
@@ -591,6 +593,17 @@
             const d = new Date(Date.now() + 86400000);
             const offset = d.getTimezoneOffset() * 60000;
             return new Date(d.getTime() - offset).toISOString().split('T')[0];
+        }
+
+        // Normalisasi homoglyph Yunani/Cyrillic dari ekstraksi font PDF (misal ΧΥΖΝ -> XYZN)
+        function normalizePdfHomoglyphs(str) {
+            const map = {
+                'Α': 'A', 'Β': 'B', 'Ε': 'E', 'Ζ': 'Z', 'Η': 'H', 'Ι': 'I',
+                'Κ': 'K', 'Μ': 'M', 'Ν': 'N', 'Ο': 'O', 'Ρ': 'P', 'Τ': 'T',
+                'Υ': 'Y', 'Χ': 'X', 'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K',
+                'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'Х': 'X'
+            };
+            return String(str || '').replace(/[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧАВЕКМНОРСТХ]/g, ch => map[ch] || ch);
         }
 
         let adminUser = null;
@@ -671,11 +684,8 @@
 
         async function onAdminLoggedIn(user) {
             adminUser = user;
-
-            // Langsung tutup overlay login terlebih dahulu agar tidak pernah tersangkut
             document.getElementById('adminLoginBox').classList.add('hidden');
 
-            // Ambil nama profil dengan aman (.maybeSingle agar tidak error jika row belum ada)
             try {
                 const { data: profile } = await db
                     .from('profiles')
@@ -741,7 +751,6 @@
             allOrders = ordersRes.data || [];
             allScans = scansRes.data || [];
 
-            // Sinkronkan otomatis jika ada scan KIRIM_DULUAN yang sudah masuk ke orders (dibungkus try agar aman)
             try {
                 await autoSyncPreDispatchScans();
             } catch (e) {
@@ -876,7 +885,6 @@
             const scansByAwb = {};
             allScans.forEach(s => { scansByAwb[s.awb] = s; });
 
-            // 1. Daftar Belum Diinput (Hasil scan ada di allScans, tetapi belum ada di allOrders)
             const uninputtedScans = allScans.filter(s => !ordersByAwbAll[s.awb]);
             document.getElementById('shortcutBlmInputCount').textContent = uninputtedScans.length;
 
@@ -900,7 +908,6 @@
                 `).join('');
             }
 
-            // 2. Daftar Salah SKU (Ada order & ada scan, namun canonical_key tidak cocok)
             const wrongSkuPairs = [];
             filteredOrders.forEach(o => {
                 const s = scansByAwb[o.awb];
@@ -1141,7 +1148,7 @@
         }
 
         // =====================================================================
-        // RENDER TABEL UTAMA (DENGAN SEARCH 2 OPSI: INPUTAN / SCAN / KEDUANYA)
+        // RENDER TABEL UTAMA
         // =====================================================================
         function renderMonitorTable() {
             const search = document.getElementById('searchResiInput').value.trim().toUpperCase();
@@ -1303,7 +1310,7 @@
                         </td>
                         <td class="p-3 font-mono">
                             <div class="font-bold text-white">${o.awb} <span class="text-slate-400 font-normal">| ${o.ekspedisi}</span></div>
-                            ${o.order_number ? `<div class="text-[10px] text-slate-400">Order: ${o.order_number}</div>` : ''}
+                            ${o.order_number ? `<div class="text-[10px] text-slate-400">No. Pesanan: ${o.order_number}</div>` : ''}
                             <div class="text-sky-300 font-bold">${o.converted_sku}</div>
                             ${o.revision_note ? `<div class="text-[10px] text-amber-300 mt-0.5">⚠️ ${o.revision_note}</div>` : ''}
                         </td>
@@ -1323,6 +1330,44 @@
                     </tr>
                 `;
             }).join('');
+        }
+
+        // =====================================================================
+        // RESOLVER KAMUS SKU DENGAN PENGALI QTY OTOMATIS (CONTOH: HL10(3+1) x2)
+        // =====================================================================
+        function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
+            const cleanCode = normalizePdfHomoglyphs(String(rawSku || '').trim().toUpperCase());
+            const multiplierQty = parseInt(qtyVal, 10) || 1;
+
+            // 1. Cek apakah kode terdaftar di Kamus Mapping SKU Admin (tab 3)
+            if (dict && dict[cleanCode] && Array.isArray(dict[cleanCode].mapped_items)) {
+                const items = dict[cleanCode].mapped_items.map(it => ({
+                    sku: String(it.sku || '').trim().toUpperCase(),
+                    qty: (parseInt(it.qty, 10) || 1) * multiplierQty
+                }));
+                return { resolved: true, items };
+            }
+
+            // 2. Fallback ke helper global config.js jika ada
+            if (typeof resolveSkuWithDictionary === 'function') {
+                return resolveSkuWithDictionary(cleanCode, multiplierQty, dict);
+            }
+
+            // 3. Jika huruf murni (misal XYZT), langsung gunakan
+            if (/^[A-Z]+$/.test(cleanCode)) {
+                return { resolved: true, items: [{ sku: cleanCode, qty: multiplierQty }] };
+            }
+
+            // 4. Jika pola huruf + angka murni (misal XYZT2), pecah lalu kalikan dengan Qty
+            const simpleAlphaNum = cleanCode.match(/^([A-Z]+)(\d+)$/);
+            if (simpleAlphaNum) {
+                return {
+                    resolved: true,
+                    items: [{ sku: simpleAlphaNum[1], qty: (parseInt(simpleAlphaNum[2], 10) || 1) * multiplierQty }]
+                };
+            }
+
+            return { resolved: false, unknownCode: cleanCode };
         }
 
         // =====================================================================
@@ -1355,7 +1400,7 @@
             const unknownCodes = new Set();
 
             rawRecords.forEach(rec => {
-                const resolved = resolveSkuWithDictionary(rec.raw_sku, rec.qty, skuMappingsDict);
+                const resolved = resolveSkuWithDictionarySmart(rec.raw_sku, rec.qty, skuMappingsDict);
                 if (!resolved.resolved) {
                     unknownCodes.add(resolved.unknownCode);
                     return;
@@ -1547,11 +1592,123 @@
             reader.readAsArrayBuffer(file);
         }
 
+        // =====================================================================
+        // PARSER PDF RESI INSTAN & SAMEDAY (TOKOPEDIA PLUS & SHOPEE)
+        // =====================================================================
+        function parseSingleLabelPageText(rawPageText, pageIndex) {
+            const cleanText = normalizePdfHomoglyphs(rawPageText).replace(/\s+/g, ' ').trim();
+            const isTokopedia = /tokopedia\s*PLUS|Seller\s*SKU|Kode\s*Pengambilan|Nomor\s*Order/i.test(cleanText);
+
+            if (isTokopedia) {
+                // 1. TOKOPEDIA PLUS / GOSEND / GRAB INSTAN
+                // Nomor Order = Resi yang dicocokkan dengan scan
+                const orderNumMatch = cleanText.match(/Nomor\s*Order\s*:\s*([A-Z0-9-]{8,25})/i)
+                    || cleanText.match(/Order\s*ID\s*:\s*([A-Z0-9-]{8,25})/i);
+                const awb = orderNumMatch ? orderNumMatch[1].trim().toUpperCase() : `TKP-${Date.now()}-${pageIndex}`;
+
+                // Kode Pengambilan = dimasukkan ke kolom No. Pesanan
+                const pickupMatch = cleanText.match(/Kode\s*Pengambilan\s+([A-Z0-9]{2,10}(?:\s+[A-Z0-9]{2,10})?)(?=\s+Penerima|\s+Nomor|\s+Alamat|$)/i);
+                const kodePengambilan = pickupMatch ? pickupMatch[1].trim().toUpperCase() : '';
+
+                // Ekspedisi
+                let eksp = 'INSTAN & SAMEDAY';
+                if (/GOSEND|GOJEK/i.test(cleanText)) eksp = 'GOTO LOG';
+                else if (/GRAB/i.test(cleanText)) eksp = 'INSTAN & SAMEDAY';
+
+                // Ambil tabel produk antara header "Product Name ... Qty" dan footer "tokopedia / Qty Total"
+                const tableSectionMatch = cleanText.match(/Product\s*Name\s+SKU\s+Seller\s*SKU\s+Qty\s+(.+?)(?=\s*(?:tokopedia\s+Shop|Qty\s*Total|Order\s*ID)\b)/i);
+                const results = [];
+
+                if (tableSectionMatch) {
+                    const body = tableSectionMatch[1].trim();
+                    // Pola baris item Tokopedia: <Nama Produk> <SKU> <Seller SKU (opsional)> <Qty>
+                    const itemRegex = /(.+?)\s+([A-Z0-9][A-Z0-9._()-]{1,25})(?:\s+([A-Z0-9][A-Z0-9._()-]{1,25}))?\s+(\d+)(?=\s+|$)/gi;
+                    let m;
+                    while ((m = itemRegex.exec(body)) !== null) {
+                        const skuCol = (m[2] || '').trim().toUpperCase();
+                        const sellerSkuCol = (m[3] || '').trim().toUpperCase();
+                        const qty = (m[4] || '1').trim();
+                        // Selalu ambil Seller SKU; jika tidak ada baru ambil SKU
+                        const chosenSku = sellerSkuCol || skuCol || 'CEK_SKU_TKP';
+                        results.push({
+                            awb,
+                            sku: chosenSku,
+                            qty,
+                            eksp,
+                            orderNo: kodePengambilan
+                        });
+                    }
+                }
+
+                if (results.length > 0) return results;
+
+                // Fallback regex jika pemisah kolom PDF tidak standar
+                const fallbackSku = cleanText.match(/Qty\s+.+?\s+([A-Z0-9-]{3,25})\s+([A-Z0-9-]{3,25})\s+(\d+)/i);
+                return [{
+                    awb,
+                    sku: fallbackSku ? (fallbackSku[2] || fallbackSku[1]).toUpperCase() : 'CEK_SKU_TKP',
+                    qty: fallbackSku ? fallbackSku[3] : '1',
+                    eksp,
+                    orderNo: kodePengambilan
+                }];
+            }
+
+            // 2. SHOPEE INSTAN / SAMEDAY (SPX EXPRESS / ANTERAJA SAME DAY / DLL)
+            const noResiMatch = cleanText.match(/No\.?\s*Resi\s*:\s*([A-Z0-9-]{8,25})/i);
+            const noPesananMatch = cleanText.match(/(?:No\.?\s*Pesanan|Pesanan)\s*:\s*([A-Z0-9-]{8,25})/i);
+
+            const pesananCode = noPesananMatch ? noPesananMatch[1].trim().toUpperCase() : '';
+            // Jika ada No. Resi (seperti Anteraja Same Day 11004811666785), jadikan Resi utama; jika tidak ada (SPX Instant/Sameday), pakai No. Pesanan sebagai Resi
+            const awb = noResiMatch
+                ? noResiMatch[1].trim().toUpperCase()
+                : (pesananCode || `SHP-${Date.now()}-${pageIndex}`);
+
+            let eksp = 'INSTAN & SAMEDAY';
+            if (/SPX\s*EXPRESS/i.test(cleanText)) eksp = 'SPX';
+            else if (/anteraja/i.test(cleanText)) eksp = 'ANTERAJA';
+            else if (/GOSEND|GOJEK/i.test(cleanText)) eksp = 'GOTO LOG';
+
+            // Ekstrak seluruh SKU dan Qty di bagian daftar produk Shopee (# Nama Produk SKU Variasi Qty)
+            const results = [];
+            const prodAreaMatch = cleanText.match(/(?:Nama\s*Produk.*?Qty|#\s*Nama\s*Produk.*?)\s+(.+?)(?=\s*Pesan\s*:|\s*$)/i);
+            const searchZone = prodAreaMatch ? prodAreaMatch[1] : cleanText;
+
+            // Pola SKU Shopee seperti HL10(3+1), HL50(2+1), JLP-1, XYZT1, dll diikuti Qty di akhir baris item
+            const shopeeItemRegex = /(?:^|\s)\d+\s+.+?\s+([A-Z]{2,8}[0-9A-Z()._+-]{1,20})\s+(?:.*?\s+)?(\d+)(?=\s+\d+\s+|\s*$)/gi;
+            let sm;
+            while ((sm = shopeeItemRegex.exec(searchZone)) !== null) {
+                const candidateSku = (sm[1] || '').trim().toUpperCase();
+                const qty = (sm[2] || '1').trim();
+                // Hindari salah tangkap kata umum atau kode kota
+                if (!/^(GR|CASHLESS|COD|TIDAK|YA|KOTA|DEPOK|JAKARTA|BANTEN|EXPRESS|SAMEDAY|INSTANT)$/i.test(candidateSku)) {
+                    results.push({
+                        awb,
+                        sku: candidateSku,
+                        qty,
+                        eksp,
+                        orderNo: pesananCode
+                    });
+                }
+            }
+
+            if (results.length > 0) return results;
+
+            // Fallback ekstraksi kode SKU berpola kode gudang (misal HL10(3+1), HL50(2+1), JLP-1)
+            const codeFallback = searchZone.match(/\b([A-Z]{2,6}\d*(?:\(\d+\+\d+\)|-[A-Z0-9]+|\d+))\b/i);
+            return [{
+                awb,
+                sku: codeFallback ? codeFallback[1].toUpperCase() : 'CEK_SKU_PDF',
+                qty: '1',
+                eksp,
+                orderNo: pesananCode
+            }];
+        }
+
         async function handlePdfUpload(event) {
             const files = event.target.files;
             if (!files || files.length === 0) return;
 
-            let extractedLines = ['Resi\tSKU\tQty\tEkspedisi\tNo. Pesanan'];
+            const extractedLines = ['Resi\tSKU\tQty\tEkspedisi\tNo. Pesanan'];
 
             for (const file of files) {
                 const buf = await file.arrayBuffer();
@@ -1562,24 +1719,19 @@
                     const content = await page.getTextContent();
                     const pageText = content.items.map(i => i.str).join(' ');
 
-                    const awbMatch = pageText.match(/(?:Resi|AWB|Tracking|No\.?\s*Pengiriman)[:\s]*([A-Z0-9-]{8,25})/i);
-                    const orderMatch = pageText.match(/(?:Pesanan|Order\s*ID|No\.?\s*Order)[:\s]*([A-Z0-9-]{8,25})/i);
-                    const ekspMatch = pageText.match(/(GOJEK|GOSEND|GRAB|SHOPEE\s*INSTANT|SHOPEESAMEDAY|ANTERAJASAMEDAY|INSTANT|SAMEDAY|SPX|JNT)/i);
-                    const skuMatch = pageText.match(/([A-Z]{2,6}(?:-\d{2,5}|\d{2,5})?)\s*(?:x|\*|Qty[:\s]*)\s*(\d+)/i);
-
-                    const awb = awbMatch ? awbMatch[1].toUpperCase() : '';
-                    const orderNo = orderMatch ? orderMatch[1].toUpperCase() : `PDF-${Date.now()}-${p}`;
-                    const eksp = ekspMatch ? ekspMatch[1].toUpperCase() : 'INSTAN';
-                    const sku = skuMatch ? skuMatch[1].toUpperCase() : 'CEK_SKU_PDF';
-                    const qty = skuMatch ? skuMatch[2] : '1';
-
-                    extractedLines.push(`${awb}\t${sku}\t${qty}\t${eksp}\t${orderNo}`);
+                    const parsedRows = parseSingleLabelPageText(pageText, p);
+                    parsedRows.forEach(row => {
+                        extractedLines.push(`${row.awb}\t${row.sku}\t${row.qty}\t${row.eksp}\t${row.orderNo}`);
+                    });
                 }
             }
 
             document.getElementById('pdfPreviewBox').value = extractedLines.join('\n');
         }
 
+        // =====================================================================
+        // KELOLA KAMUS SKU (TAB 3)
+        // =====================================================================
         async function loadSkuMappings() {
             const { data } = await db.from('sku_mappings').select('*').order('raw_code', { ascending: true });
             skuMappingsDict = {};
@@ -1619,25 +1771,30 @@
             div.className = 'flex gap-2 map-item-row';
             div.innerHTML = `
                 <input type="text" placeholder="SKU Fisik Huruf" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
-                <input type="number" value="1" min="1" class="map-qty w-20 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
+                <input type="number" value="1" min="1" class="map-qty w-24 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
             `;
             document.getElementById('mapItemsContainer').appendChild(div);
         }
 
         async function saveSkuMapping() {
-            const rawCode = document.getElementById('mapRawCode').value.trim().toUpperCase();
+            const rawCode = normalizePdfHomoglyphs(document.getElementById('mapRawCode').value.trim().toUpperCase());
             if (!rawCode) return alert('Kode inputan wajib diisi!');
 
             const items = [];
             document.querySelectorAll('#mapItemsContainer .map-item-row').forEach(row => {
-                const sku = row.querySelector('.map-sku').value.trim().toUpperCase();
-                const qty = parseInt(row.querySelector('.map-qty').value, 10) || 1;
-                if (sku && /^[A-Z]+$/.test(sku)) {
-                    items.push({ sku, qty });
+                const rawSkuVal = row.querySelector('.map-sku').value.trim().toUpperCase();
+                let qty = parseInt(row.querySelector('.map-qty').value, 10) || 1;
+
+                // Dukung juga jika user mengetik "HL104" di kolom SKU dan Qty 1 -> otomatis pecah jadi sku: HL, qty: 104
+                const comboMatch = rawSkuVal.match(/^([A-Z]+)(\d+)$/);
+                if (comboMatch) {
+                    items.push({ sku: comboMatch[1], qty: (parseInt(comboMatch[2], 10) || 1) * qty });
+                } else if (/^[A-Z]+$/.test(rawSkuVal)) {
+                    items.push({ sku: rawSkuVal, qty });
                 }
             });
 
-            if (items.length === 0) return alert('Isi minimal satu SKU fisik huruf murni!');
+            if (items.length === 0) return alert('Isi minimal satu SKU fisik huruf (contoh: HL dengan Qty 104, atau XYZN dengan Qty 2)!');
 
             const previewLabel = buildConvertedSkuLabel(items);
             await db.from('sku_mappings').upsert({
@@ -1650,8 +1807,8 @@
             document.getElementById('mapRawCode').value = '';
             document.getElementById('mapItemsContainer').innerHTML = `
                 <div class="flex gap-2 map-item-row">
-                    <input type="text" placeholder="SKU Fisik Huruf (misal: XYZT)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
-                    <input type="number" value="1" min="1" class="map-qty w-20 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
+                    <input type="text" placeholder="SKU Fisik Huruf (misal: XYZN / HL)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
+                    <input type="number" value="1" min="1" class="map-qty w-24 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
                 </div>
             `;
 
@@ -1673,6 +1830,9 @@
             await loadSkuMappings();
         }
 
+        // =====================================================================
+        // MODAL EDIT & KUNCI KOREKSI ORDER
+        // =====================================================================
         function openEditOrderModal(orderId) {
             const order = allOrders.find(o => o.id === orderId);
             if (!order) return;
@@ -1776,6 +1936,9 @@
             await reloadDashboard();
         }
 
+        // =====================================================================
+        // PIVOT CROSSCHECK OTOMATIS
+        // =====================================================================
         function renderPivotCrosscheck() {
             const orders = getFilteredOrders().filter(o => o.fulfillment_status !== 'CARRY_OVER');
             const scansByAwb = {};
@@ -1876,6 +2039,9 @@
             `;
         }
 
+        // =====================================================================
+        // LAPORAN PRODUK, EKSPEDISI & CETAK PDF HANDOVER A5
+        // =====================================================================
         let cachedProductRows = [];
 
         function renderProductAndEkspedisiReports() {
@@ -2132,4 +2298,4 @@
         initAdmin();
     </script>
 </body>
-    </html>
+</html>
