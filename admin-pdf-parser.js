@@ -48,6 +48,21 @@ function extractStructuredLinesFromPage(contentItems) {
     return lines;
 }
 
+// Membersihkan teks variasi yang kadang menempel pada kolom SKU Shopee (misal: "HL50(2+1) 2 GRATIS 1 HEMAT" -> "HL50(2+1)")
+function cleanShopeeExtractedSku(rawSkuStr) {
+    let s = String(rawSkuStr || '').trim().toUpperCase();
+    // Jika diawali pola SKU ber-tanda kurung seperti HL50(2+1) atau HL10(3+1), potong setelah tanda kurung tutup ')'
+    const parenMatch = s.match(/^([A-Z0-9-]+\(\d+\+\d+\))/);
+    if (parenMatch) return parenMatch[1];
+
+    // Jika diawali pola SKU standar diikuti spasi dan keterangan variasi panjang
+    const spaceSplit = s.split(/\s+/);
+    if (spaceSplit.length > 1 && /^[A-Z0-9._()-]{2,20}$/.test(spaceSplit[0])) {
+        return spaceSplit[0];
+    }
+    return s;
+}
+
 // Parser khusus halaman Tokopedia PLUS / GoSend / Grab
 function parseTokopediaPlusPage(lines, fullText, pageIndex) {
     // 1. Nomor Order -> masuk ke kolom Resi
@@ -55,34 +70,31 @@ function parseTokopediaPlusPage(lines, fullText, pageIndex) {
         || fullText.match(/Order\s*ID\s*:\s*([A-Z0-9-]{8,25})/i);
     const awb = orderNumMatch ? orderNumMatch[1].trim().toUpperCase() : `TKP-${Date.now()}-${pageIndex}`;
 
-    // 2. Kode Pengambilan -> masuk ke kolom No. Pesanan
+    // 2. Kode Pengambilan -> masuk ke kolom No. Pesanan (hanya kode pendek seperti OR6920)
     let kodePengambilan = '';
-    const pickupLineIdx = lines.findIndex(l => /Kode\s*Pengambilan/i.test(l.text));
-    if (pickupLineIdx !== -1) {
-        // Cek apakah kodenya ada di baris yang sama setelah "Kode Pengambilan"
-        const sameLineMatch = lines[pickupLineIdx].text.match(/Kode\s*Pengambilan\s+([A-Z0-9]{2,10}(?:\s+[A-Z0-9]{2,10})?)/i);
-        if (sameLineMatch) {
-            kodePengambilan = sameLineMatch[1].trim().toUpperCase();
-        } else if (lines[pickupLineIdx + 1]) {
-            // Atau tepat 1 baris di bawah "Kode Pengambilan"
-            const nextLineTokens = lines[pickupLineIdx + 1].tokens.filter(t => t.x < 250);
-            kodePengambilan = nextLineTokens.map(t => t.str).join(' ').trim().toUpperCase();
+    const pickupMatch = fullText.match(/Kode\s*Pengambilan\s+([A-Z]{1,4}\s*OR\d+|OR\d+|[A-Z0-9]{4,10})(?=\s+Penerima|\s+Nomor|\s+Alamat|$)/i);
+    if (pickupMatch) {
+        kodePengambilan = pickupMatch[1].trim().toUpperCase();
+    } else {
+        const pickupLineIdx = lines.findIndex(l => /Kode\s*Pengambilan/i.test(l.text));
+        if (pickupLineIdx !== -1 && lines[pickupLineIdx + 1]) {
+            const candidate = lines[pickupLineIdx + 1].tokens
+                .filter(t => t.x < 220 && !/Penerima|Pengirim/i.test(t.str))
+                .map(t => t.str).join(' ').trim().toUpperCase();
+            if (candidate.length <= 15 && !/PENERIMA|PENGIRIM/i.test(candidate)) {
+                kodePengambilan = candidate;
+            }
         }
     }
 
-    // 3. Ekspedisi
-    let eksp = 'INSTAN & SAMEDAY';
-    if (/GOSEND|GOJEK/i.test(fullText)) eksp = 'GOTO LOG';
-    else if (/GRAB/i.test(fullText)) eksp = 'INSTAN & SAMEDAY';
+    const eksp = 'INSTAN & SAMEDAY';
 
-    // 4. Cari baris header tabel: "Product Name | SKU | Seller SKU | Qty"
+    // 3. Cari baris header tabel: "Product Name | SKU | Seller SKU | Qty"
     const headerIdx = lines.findIndex(l => /Product\s*Name/i.test(l.text) && /Qty/i.test(l.text));
     const results = [];
 
     if (headerIdx !== -1) {
         const headerTokens = lines[headerIdx].tokens;
-
-        // Cari posisi X masing-masing kolom pada baris header
         let xSkuCol = null;
         let xSellerSkuCol = null;
         let xQtyCol = null;
@@ -90,9 +102,7 @@ function parseTokopediaPlusPage(lines, fullText, pageIndex) {
         for (let i = 0; i < headerTokens.length; i++) {
             const t = headerTokens[i];
             const prev = headerTokens[i - 1];
-            if (/^Seller$/i.test(t.str)) {
-                xSellerSkuCol = t.x;
-            } else if (/^Seller\s*SKU$/i.test(t.str)) {
+            if (/^Seller/i.test(t.str)) {
                 xSellerSkuCol = t.x;
             } else if (/^SKU$/i.test(t.str) && (!prev || !/^Seller$/i.test(prev.str))) {
                 xSkuCol = t.x;
@@ -101,45 +111,36 @@ function parseTokopediaPlusPage(lines, fullText, pageIndex) {
             }
         }
 
-        // Default batas koordinat X jika header tergabung dalam 1 string panjang
         if (xSkuCol === null) xSkuCol = 230;
         if (xSellerSkuCol === null) xSellerSkuCol = 320;
         if (xQtyCol === null) xQtyCol = 410;
 
-        // Telusuri baris-baris tepat di bawah header tabel hingga menyentuh footer ("tokopedia" / "Qty Total" / "Order ID")
         let currentItem = null;
 
         for (let r = headerIdx + 1; r < lines.length; r++) {
             const line = lines[r];
             if (/^(tokopedia|Qty\s*Total|Order\s*ID|Shop\s*:)/i.test(line.text)) break;
 
-            // Kelompokkan token pada baris ini ke masing-masing kolom berdasarkan koordinat X
             const skuTokens = [];
             const sellerSkuTokens = [];
             const qtyTokens = [];
-            const nameTokens = [];
 
             line.tokens.forEach(tok => {
-                // Abaikan kata header jika ikut terulang
                 if (/^(Product|Name|SKU|Seller|Qty)$/i.test(tok.str)) return;
 
-                if (tok.x >= xQtyCol - 20) {
+                if (tok.x >= xQtyCol - 18) {
                     qtyTokens.push(tok.str);
-                } else if (tok.x >= xSellerSkuCol - 25) {
+                } else if (tok.x >= xSellerSkuCol - 22) {
                     sellerSkuTokens.push(tok.str);
-                } else if (tok.x >= xSkuCol - 25) {
+                } else if (tok.x >= xSkuCol - 22) {
                     skuTokens.push(tok.str);
-                } else {
-                    nameTokens.push(tok.str);
                 }
             });
 
             const skuVal = skuTokens.join('').trim().toUpperCase();
             const sellerSkuVal = sellerSkuTokens.join('').trim().toUpperCase();
-            const qtyStr = qtyTokens.join('').trim();
-            const qtyNum = parseInt(qtyStr, 10);
+            const qtyNum = parseInt(qtyTokens.join('').trim(), 10);
 
-            // Jika baris ini memiliki angka Qty atau kode SKU baru -> baris item utama
             if (!isNaN(qtyNum) && qtyNum > 0) {
                 if (currentItem) results.push(currentItem);
                 currentItem = {
@@ -151,7 +152,6 @@ function parseTokopediaPlusPage(lines, fullText, pageIndex) {
                     orderNo: kodePengambilan
                 };
             } else if (currentItem) {
-                // Baris lanjutan (wrapping) untuk Seller SKU atau SKU jika teksnya panjang turun ke baris bawah
                 if (sellerSkuVal) currentItem.sellerSkuCol += sellerSkuVal;
                 if (skuVal) currentItem.skuCol += skuVal;
             }
@@ -163,7 +163,6 @@ function parseTokopediaPlusPage(lines, fullText, pageIndex) {
     if (results.length > 0) {
         return results.map(it => ({
             awb: it.awb,
-            // Selalu ambil isi di bawah Seller SKU; jika kosong baru ambil isi di bawah SKU
             sku: it.sellerSkuCol || it.skuCol || 'CEK_SKU_TKP',
             qty: it.qty || '1',
             eksp: it.eksp,
@@ -190,10 +189,7 @@ function parseShopeeInstantPage(lines, fullText, pageIndex) {
         ? noResiMatch[1].trim().toUpperCase()
         : (pesananCode || `SHP-${Date.now()}-${pageIndex}`);
 
-    let eksp = 'INSTAN & SAMEDAY';
-    if (/SPX\s*EXPRESS/i.test(fullText)) eksp = 'SPX';
-    else if (/anteraja/i.test(fullText)) eksp = 'ANTERAJA';
-    else if (/GOSEND|GOJEK/i.test(fullText)) eksp = 'GOTO LOG';
+    const eksp = 'INSTAN & SAMEDAY';
 
     // Cari baris header tabel Shopee: "# | Nama Produk | SKU | Variasi | Qty"
     const headerIdx = lines.findIndex(l => /Nama\s*Produk/i.test(l.text) && /Qty/i.test(l.text));
@@ -212,7 +208,7 @@ function parseShopeeInstantPage(lines, fullText, pageIndex) {
         });
 
         if (xSkuCol === null) xSkuCol = 210;
-        if (xVariasiCol === null) xVariasiCol = 300;
+        if (xVariasiCol === null) xVariasiCol = 285;
         if (xQtyCol === null) xQtyCol = 390;
 
         let currentItem = null;
@@ -227,17 +223,16 @@ function parseShopeeInstantPage(lines, fullText, pageIndex) {
             line.tokens.forEach(tok => {
                 if (/^(#|Nama|Produk|SKU|Variasi|Qty)$/i.test(tok.str)) return;
 
-                if (tok.x >= xQtyCol - 18) {
+                if (tok.x >= xQtyCol - 15) {
                     qtyTokens.push(tok.str);
-                } else if (tok.x >= xSkuCol - 18 && tok.x < xVariasiCol - 12) {
+                } else if (tok.x >= xSkuCol - 15 && tok.x < xVariasiCol - 15) {
                     skuTokens.push(tok.str);
                 }
             });
 
-            const skuVal = skuTokens.join('').trim().toUpperCase();
+            const skuVal = cleanShopeeExtractedSku(skuTokens.join(' '));
             const qtyNum = parseInt(qtyTokens.join('').trim(), 10);
 
-            // Jika baris memiliki angka Qty di kolom Qty
             if (!isNaN(qtyNum) && qtyNum > 0) {
                 if (currentItem && currentItem.sku) results.push(currentItem);
                 currentItem = {
@@ -248,8 +243,9 @@ function parseShopeeInstantPage(lines, fullText, pageIndex) {
                     orderNo: pesananCode
                 };
             } else if (currentItem && skuVal) {
-                // Lanjutan kode SKU jika terpotong ke baris bawahnya (misal "HL10(3+1)" terpecah 2 baris)
-                currentItem.sku += skuVal;
+                if (/^[A-Z0-9()._-]+$/.test(skuVal) && !/GRATIS|HEMAT|PCS|PAKET/i.test(skuVal)) {
+                    currentItem.sku = cleanShopeeExtractedSku(currentItem.sku + skuVal);
+                }
             }
         }
 
@@ -258,7 +254,7 @@ function parseShopeeInstantPage(lines, fullText, pageIndex) {
 
     if (results.length > 0) return results;
 
-    // Fallback jika struktur header berbeda
+    // Fallback regex jika struktur tabel berbeda
     const codeFallback = fullText.match(/\b([A-Z]{2,6}\d*(?:\(\d+\+\d+\)|-[A-Z0-9]+|\d+))\b/i);
     return [{
         awb,
@@ -286,7 +282,10 @@ async function handlePdfUpload(event) {
             const lines = extractStructuredLinesFromPage(content.items);
             const fullText = lines.map(l => l.text).join(' ');
 
-            const isTokopedia = /tokopedia\s*PLUS|Seller\s*SKU|Kode\s*Pengambilan|Nomor\s*Order/i.test(fullText);
+            // Deteksi Tokopedia PLUS secara spesifik
+            const isTokopedia = (/Product\s*Name/i.test(fullText) && /Seller\s*SKU/i.test(fullText))
+                || (/Nomor\s*Order\s*:/i.test(fullText) && !/No\.?\s*Pesanan\s*:/i.test(fullText));
+
             const parsedRows = isTokopedia
                 ? parseTokopediaPlusPage(lines, fullText, p)
                 : parseShopeeInstantPage(lines, fullText, p);
