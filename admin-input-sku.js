@@ -4,7 +4,6 @@
 // Inputan Ana, Kilat, Simpan PDF, dan Kamus SKU Paket
 // =====================================================================
 
-// 1. Daftar Default SKU Utama (bisa ditambah/dihapus kapan saja dari UI)
 const DEFAULT_MASTER_SKUS = [
     'XYZT', 'XYZO', 'XYZ', 'XYZF', 'XYZN',
     'HL10', 'HL50', 'HL100', 'HLOG', 'HLLV', 'HLKP', 'HLJM',
@@ -14,7 +13,6 @@ const DEFAULT_MASTER_SKUS = [
     'SGO', 'SKL', 'YGK', 'BBLS'
 ];
 
-// 2. Alias otomatis: XYZB selalu dikonversi menjadi XYZN
 const SKU_ALIASES = {
     'XYZB': 'XYZN'
 };
@@ -30,7 +28,7 @@ function getMasterSkuList() {
         .map(s => String(s).trim().toUpperCase())
         .filter(Boolean);
 
-    // Urutkan dari yang terpanjang ke terpendek agar "HL100" dicek sebelum "HL10", "JLPPJ" sebelum "JLP"
+    // Urutkan dari yang terpanjang ke terpendek agar "HL100" dicek sebelum "HL10"
     return merged.sort((a, b) => b.length - a.length);
 }
 
@@ -40,7 +38,6 @@ function normalizeMasterSkuCode(rawCode) {
     return clean;
 }
 
-// Menambah Master SKU Utama baru secara fleksibel (disimpan di localStorage + Supabase jika tersedia)
 function addNewMasterSkuPrompt() {
     const input = prompt('Masukkan Kode SKU Utama Baru (contoh: HL250 atau NEW1):');
     if (!input) return;
@@ -183,13 +180,10 @@ function buildCanonicalKey(itemsArr) {
         .join('|');
 }
 
-// Memecah token tunggal berdasarkan Daftar Master SKU Utama
-// Contoh: "HL50" -> { sku: "HL50", qty: 1 }, "HL503" -> { sku: "HL50", qty: 3 }, "XYZB" -> { sku: "XYZN", qty: 1 }
 function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
     let clean = normalizePdfHomoglyphs(String(tokenStr || '').trim().toUpperCase());
     if (!clean) return null;
 
-    // Ganti alias XYZB -> XYZN terlebih dahulu
     if (SKU_ALIASES[clean]) clean = SKU_ALIASES[clean];
     for (const [aliasKey, targetVal] of Object.entries(SKU_ALIASES)) {
         if (clean.startsWith(aliasKey)) {
@@ -199,12 +193,12 @@ function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
 
     const masters = getMasterSkuList();
 
-    // 1. Cek kecocokan persis dengan Master SKU Utama (misal "HL50", "HL100", "XYZN", "JLP-1" -> tidak cocok persis)
+    // 1. Kecocokan persis dengan Master SKU Utama (misal "HL50", "HL100", "XYZN", "JLP")
     if (masters.includes(clean)) {
         return { sku: clean, qty: multiplierQty };
     }
 
-    // 2. Cek apakah diawali Master SKU Utama + angka qty di belakangnya (misal "HL503" -> "HL50" + "3", "XYZN2" -> "XYZN" + "2")
+    // 2. Awalan Master SKU Utama diikuti angka qty (misal "HL503" -> "HL50" + "3", "XYZN2" -> "XYZN" + "2")
     for (const master of masters) {
         if (clean.startsWith(master)) {
             const remainder = clean.slice(master.length);
@@ -222,7 +216,6 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
     const cleanCode = normalizePdfHomoglyphs(String(rawSku || '').trim().toUpperCase());
     const multiplierQty = parseInt(qtyVal, 10) || 1;
 
-    // 1. Cek di Kamus Paket Supabase terlebih dahulu (misal "HL50(2+1)" atau "XYZN-XYZN")
     if (dict && dict[cleanCode] && Array.isArray(dict[cleanCode].mapped_items)) {
         const merged = {};
         dict[cleanCode].mapped_items.forEach(it => {
@@ -234,13 +227,11 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
         return { resolved: true, items };
     }
 
-    // 2. Cek langsung sebagai Master SKU Utama atau Master SKU + Angka Qty (misal "HL50", "HL503", "XYZB")
     const directMaster = parseSingleTokenAgainstMaster(cleanCode, multiplierQty);
     if (directMaster) {
         return { resolved: true, items: [directMaster] };
     }
 
-    // 3. Jika berbentuk gabungan tanda "+" atau "-" yang semua komponennya adalah Master SKU Utama (misal "XYZN-XYZN" atau "XYZB-XYZB" atau "HL50 + JLP")
     if (/^[A-Z0-9]+(?:\s*[+-]\s*[A-Z0-9]+)+$/.test(cleanCode)) {
         const parts = cleanCode.split(/\s*[+-]\s*/).filter(Boolean);
         const merged = {};
@@ -261,7 +252,6 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
         }
     }
 
-    // 4. Jika belum dikenali (misal "HL50(2+1)" atau "JLP-1" yang belum ada di kamus) -> minta didaftarkan
     return { resolved: false, unknownCode: cleanCode };
 }
 
@@ -331,15 +321,12 @@ async function processPasteInput(sourceType) {
         if (listEl) listEl.textContent = listStr;
         if (bannerEl) bannerEl.classList.remove('hidden');
 
-        // Jika semua baris tertahan karena kode SKU belum dikenal, langsung beri tahu user dan buka tab Kamus SKU
         if (Object.keys(groupedByPacket).length === 0) {
-            const goRegister = confirm(`Ditemukan kode SKU baru yang belum terdaftar di Kamus SKU:\n\n[ ${listStr} ]\n\nKlik OK untuk mendaftarkan kode SKU tersebut sekarang (data Anda akan otomatis diproses setelah disimpan).`);
-            if (goRegister) {
-                openQuickSkuRegister();
-            }
+            const goRegister = confirm(`Ditemukan kode SKU baru yang belum terdaftar di Kamus SKU:\n\n[ ${listStr} ]\n\nKlik OK untuk mendaftarkan kode SKU tersebut sekarang.`);
+            if (goRegister) openQuickSkuRegister();
             return;
         } else {
-            alert(`Perhatian: Sebagian baris memiliki kode SKU baru yang belum terdaftar:\n[ ${listStr} ]\n\nBaris yang sudah dikenal akan disimpan sekarang, sedangkan kode baru tersebut bisa Anda daftarkan di tab Kamus SKU.`);
+            alert(`Sebagian baris memiliki kode SKU baru yang belum terdaftar:\n[ ${listStr} ]\n\nBaris yang sudah dikenal akan disimpan sekarang.`);
         }
     } else {
         const bannerEl = document.getElementById('unknownSkuBanner');
@@ -484,30 +471,6 @@ async function loadSkuMappings() {
     skuMappingsDict = {};
     (data || []).forEach(m => { skuMappingsDict[m.raw_code] = m; });
     renderSkuMappingTable();
-    injectMasterSkuManagerUi();
-}
-
-// Menyisipkan panel Daftar SKU Utama + Tombol "+ Tambah SKU Utama" otomatis di tab Kamus SKU
-function injectMasterSkuManagerUi() {
-    const tabSku = document.getElementById('tabSku');
-    if (!tabSku || document.getElementById('masterSkuPanel')) return;
-
-    const panel = document.createElement('div');
-    panel.id = 'masterSkuPanel';
-    panel.className = 'mb-4 p-4 rounded-xl bg-slate-900/80 border border-slate-700';
-    panel.innerHTML = `
-        <div class="flex items-center justify-between mb-2">
-            <div>
-                <h4 class="text-xs font-bold text-amber-300 uppercase tracking-wider">Daftar SKU Utama Aktif (Auto XYZB → XYZN)</h4>
-                <p class="text-[11px] text-slate-400">Kode di bawah ini diakui sebagai nama SKU utama (misal: HL50 + Qty 3 = HL503, bukan HL150).</p>
-            </div>
-            <button type="button" onclick="addNewMasterSkuPrompt()" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold">
-                + Tambah SKU Utama
-            </button>
-        </div>
-        <div id="masterSkuListContainer" class="flex flex-wrap gap-1.5 mt-2"></div>
-    `;
-    tabSku.insertBefore(panel, tabSku.firstChild);
     renderMasterSkuBadges();
 }
 
@@ -537,7 +500,7 @@ function openQuickSkuRegister() {
     const mapInput = document.getElementById('mapRawCode');
     if (mapInput) mapInput.value = firstUnknown;
     switchTab('tabSku');
-    injectMasterSkuManagerUi();
+    renderMasterSkuBadges();
 }
 
 function addMappingItemRow() {
@@ -562,7 +525,6 @@ async function saveSkuMapping() {
         const qty = parseInt(row.querySelector('.map-qty').value, 10) || 1;
         if (!rawSkuVal) return;
 
-        // Cocokkan terhadap Daftar Master SKU Utama (bukan regex huruf buta yang merusak HL50!)
         const parsedMaster = parseSingleTokenAgainstMaster(rawSkuVal, qty);
         if (parsedMaster) {
             mergedItems[parsedMaster.sku] = (mergedItems[parsedMaster.sku] || 0) + parsedMaster.qty;
@@ -613,3 +575,8 @@ async function deleteSkuMapping(rawCode) {
     await db.from('sku_mappings').delete().eq('raw_code', rawCode);
     await loadSkuMappings();
 }
+
+// Render daftar SKU Utama langsung saat halaman dimuat
+document.addEventListener('DOMContentLoaded', () => {
+    renderMasterSkuBadges();
+});
