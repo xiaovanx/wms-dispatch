@@ -1,7 +1,7 @@
 // =====================================================================
 // admin-input-sku.js
-// Master SKU Utama (Sync Supabase), Smart Formula Parser (2+1 / -1),
-// Atomic Packet Validation, dan Kamus SKU
+// Universal Flexible Spreadsheet/Excel/Paste Parser (Semua Marketplace),
+// Master SKU Utama (Sync Supabase), Smart Formula Parser, & Kamus SKU
 // =====================================================================
 
 const DEFAULT_MASTER_SKUS = [
@@ -52,7 +52,6 @@ async function addNewMasterSkuPrompt() {
     }
     localStorage.setItem('nashir_custom_master_skus', JSON.stringify(syncedCustomMasterSkus));
 
-    // Simpan ke Supabase agar otomatis sinkron di semua perangkat (HP/Laptop)
     await db.from('sku_mappings').upsert({
         raw_code: `${MASTER_SKU_PREFIX}${clean}`,
         mapped_items: [{ sku: clean, qty: 1 }],
@@ -61,7 +60,7 @@ async function addNewMasterSkuPrompt() {
     });
 
     renderMasterSkuBadges();
-    alert(`SKU Utama "${clean}" berhasil disimpan & disinkronkan ke cloud! Sekarang "${clean}" dengan Qty 3 otomatis menjadi "${clean}3".`);
+    alert(`SKU Utama "${clean}" berhasil disimpan & disinkronkan ke cloud!`);
 }
 
 async function removeCustomMasterSku(code) {
@@ -97,59 +96,166 @@ function standardizeCourierName(rawCourier) {
     if (/JNE/i.test(c)) return 'JNE';
     if (/SICEPAT/i.test(c)) return 'SICEPAT';
     if (/ANTERAJA/i.test(c)) return 'ANTERAJA';
-    if (/GOTO/i.test(c)) return 'GOTO LOG';
+    if (/GOTO|GTL/i.test(c)) return 'GOTO LOG';
     if (/ID\s*EXPRESS|IDX/i.test(c)) return 'ID EXPRESS';
     return c;
 }
 
+// Memecah satu baris CSV/TSV dengan aman (menghormati tanda kutip "...")
+function splitDelimitedLine(line, delimiter) {
+    const result = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+            if (inQuotes && line[i + 1] === '"') {
+                current += '"';
+                i++;
+            } else {
+                inQuotes = !inQuotes;
+            }
+        } else if (ch === delimiter && !inQuotes) {
+            result.push(current.trim());
+            current = '';
+        } else {
+            current += ch;
+        }
+    }
+    result.push(current.trim());
+    return result;
+}
+
+// =====================================================================
+// UNIVERSAL FLEXIBLE PARSER (Bisa baca Excel TikTok/Tokopedia/Shopee/Lazada
+// maupun paste bebas dengan posisi kolom apa pun, bahkan tanpa header!)
+// =====================================================================
 function parseSpreadsheetText(rawText, sourceType, defaultCv) {
     const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
-    if (lines.length < 2) {
-        throw new Error('Format data tidak valid: Minimal harus ada 1 baris Header dan 1 baris data di bawahnya.');
+    if (lines.length === 0) {
+        throw new Error('Data masih kosong.');
     }
 
-    const delimiter = lines[0].includes('\t') ? '\t' : (lines[0].includes(';') ? ';' : ',');
-    const headers = lines[0].split(delimiter).map(h => h.trim().toLowerCase());
+    // Deteksi pemisah kolom dari 5 baris pertama
+    const sampleBlock = lines.slice(0, 5).join('\n');
+    const delimiter = sampleBlock.includes('\t') ? '\t' : (sampleBlock.includes(';') ? ';' : ',');
 
-    const findCol = (keywords) => headers.findIndex(h => keywords.some(k => h === k || h.includes(k)));
+    const AWB_HEADER_KEYS = ['tracking id', 'tracking number', 'no. resi', 'no resi', 'nomor resi', 'resi', 'awb', 'waybill', 'no. tracking', 'kode tracking'];
+    const SKU_HEADER_KEYS = ['seller sku', 'sku reference', 'nomor referensi sku', 'referensi sku', 'sku', 'kode produk', 'kode barang', 'kode variasi'];
+    const QTY_HEADER_KEYS = ['quantity', 'qty', 'jumlah', 'kuantitas', 'total qty', 'jumlah produk', 'jumlah beli'];
+    const EKSP_HEADER_KEYS = ['shipping provider name', 'shipping provider', 'ekspedisi', 'kurir', 'jasa kirim', 'opsi pengiriman', 'pengiriman', 'courier', 'delivery option'];
+    const ORDER_HEADER_KEYS = ['order id', 'no. pesanan', 'no pesanan', 'nomor pesanan', 'order number', 'id pesanan', 'kode pengambilan'];
+    const CV_HEADER_KEYS = ['cv/pt', 'cv', 'pt', 'entitas', 'toko', 'nama toko', 'shop name', 'perusahaan'];
+    const CITY_HEADER_KEYS = ['alamat', 'kota', 'kabupaten', 'recipient city', 'city', 'town', 'district', 'tujuan', 'penerima'];
 
-    const idxAwb = findCol(['resi', 'awb', 'tracking', 'no. resi', 'no resi', 'nomor resi']);
-    const idxSku = findCol(['seller sku', 'sku', 'kode produk', 'kode barang', 'produk']);
-    const idxQty = findCol(['qty', 'jumlah', 'kuantitas', 'total qty']);
-    const idxEksp = findCol(['ekspedisi', 'kurir', 'jasa kirim', 'pengiriman', 'courier']);
-    const idxOrderNo = findCol(['no. pesanan', 'no pesanan', 'nomor pesanan', 'order id', 'nomor order', 'kode pengambilan']);
-    const idxCv = findCol(['cv/pt', 'cv', 'pt', 'entitas', 'toko', 'perusahaan']);
-    const idxCity = findCol(['alamat', 'kota', 'kabupaten', 'tujuan', 'city', 'penerima']);
+    const matchColIndex = (headersArr, keywords) => {
+        // Prioritas 1: kecocokan persis (exact match)
+        for (const k of keywords) {
+            const exactIdx = headersArr.findIndex(h => h === k);
+            if (exactIdx !== -1) return exactIdx;
+        }
+        // Prioritas 2: kecocokan sebagian (includes), hindari tertukar "sku unit original price" dengan "sku"
+        for (const k of keywords) {
+            const partialIdx = headersArr.findIndex(h => {
+                if (k === 'sku' && (h.includes('price') || h.includes('subtotal') || h.includes('discount') || h.includes('name'))) {
+                    return false;
+                }
+                return h.includes(k);
+            });
+            if (partialIdx !== -1) return partialIdx;
+        }
+        return -1;
+    };
 
-    if (idxAwb === -1 || idxSku === -1) {
-        throw new Error('Header wajib memiliki minimal kolom "Resi" dan "SKU"!');
+    // Cari baris Header di 10 baris teratas (mengatasi file export marketplace yang baris 1-nya berisi deskripsi)
+    let headerRowIdx = -1;
+    let idxAwb = -1, idxSku = -1, idxQty = -1, idxEksp = -1, idxOrderNo = -1, idxCv = -1, idxCity = -1;
+
+    const maxScanRows = Math.min(lines.length, 10);
+    for (let r = 0; r < maxScanRows; r++) {
+        const cols = splitDelimitedLine(lines[r], delimiter).map(h => h.toLowerCase().replace(/^["']|["']$/g, '').trim());
+        const foundAwb = matchColIndex(cols, AWB_HEADER_KEYS);
+        const foundSku = matchColIndex(cols, SKU_HEADER_KEYS);
+        if (foundAwb !== -1 && foundSku !== -1) {
+            headerRowIdx = r;
+            idxAwb = foundAwb;
+            idxSku = foundSku;
+            idxQty = matchColIndex(cols, QTY_HEADER_KEYS);
+            idxEksp = matchColIndex(cols, EKSP_HEADER_KEYS);
+            idxOrderNo = matchColIndex(cols, ORDER_HEADER_KEYS);
+            idxCv = matchColIndex(cols, CV_HEADER_KEYS);
+            idxCity = matchColIndex(cols, CITY_HEADER_KEYS);
+            break;
+        }
     }
 
     const records = [];
-    for (let i = 1; i < lines.length; i++) {
-        const cols = lines[i].split(delimiter).map(c => c.trim());
-        const awb = (cols[idxAwb] || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
-        const rawSku = (cols[idxSku] || '').toUpperCase();
-        if (!awb || !rawSku) continue;
+    let startDataRow = headerRowIdx !== -1 ? headerRowIdx + 1 : 0;
 
-        const qty = idxQty !== -1 ? (parseInt(cols[idxQty], 10) || 1) : 1;
-        const rawEksp = idxEksp !== -1 ? (cols[idxEksp] || 'UMUM').toUpperCase() : 'UMUM';
+    // MODE FALLBACK TANPA HEADER: Jika user langsung paste baris data tanpa header
+    if (headerRowIdx === -1) {
+        const firstCols = splitDelimitedLine(lines[0], delimiter);
+        if (firstCols.length < 2) {
+            throw new Error('Format tidak dikenali. Pastikan minimal terdapat kolom Resi (Tracking ID) dan SKU.');
+        }
+
+        // Tebak posisi kolom berdasarkan pola isi baris pertama
+        firstCols.forEach((val, idx) => {
+            const up = val.toUpperCase().trim();
+            if (idxOrderNo === -1 && /^\d{14,22}$/.test(up)) {
+                idxOrderNo = idx;
+            } else if (idxAwb === -1 && /^(JY|GTL|SPX|JP|NV|TKP|ID|JN|SC|AN)[A-Z0-9]{6,}$/.test(up)) {
+                idxAwb = idx;
+            } else if (idxQty === -1 && /^\d{1,3}$/.test(up) && parseInt(up, 10) > 0 && parseInt(up, 10) < 500) {
+                idxQty = idx;
+            } else if (idxEksp === -1 && /(J&T|JNT|GOTO|GTL|SPX|SHOPEE|NINJA|JNE|SICEPAT|ANTERAJA|INSTAN|GRAB|GOJEK)/i.test(up)) {
+                idxEksp = idx;
+            } else if (idxSku === -1 && /^[A-Z0-9()+-]{2,30}$/.test(up) && !/^\d+$/.test(up)) {
+                idxSku = idx;
+            }
+        });
+
+        if (idxAwb === -1 || idxSku === -1) {
+            throw new Error('Header kolom tidak ditemukan dan pola otomatis gagal. Pastikan menyertakan baris Header (misal: Tracking ID / Resi & Seller SKU / SKU).');
+        }
+    }
+
+    for (let i = startDataRow; i < lines.length; i++) {
+        const cols = splitDelimitedLine(lines[i], delimiter);
+        const rawAwbVal = (cols[idxAwb] || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+        const rawSkuVal = (cols[idxSku] || '').toUpperCase().trim();
+
+        // Lewati baris kosong atau baris sub-deskripsi
+        if (!rawAwbVal || !rawSkuVal) continue;
+        if (rawAwbVal === 'TRACKINGID' || rawAwbVal === 'RESI' || rawSkuVal === 'SELLERSKU') continue;
+
+        let qty = 1;
+        if (idxQty !== -1 && cols[idxQty] !== undefined) {
+            const parsedQ = parseInt(String(cols[idxQty]).replace(/[^\d]/g, ''), 10);
+            if (!isNaN(parsedQ) && parsedQ > 0) qty = parsedQ;
+        }
+
+        const rawEksp = idxEksp !== -1 && cols[idxEksp] ? cols[idxEksp].toUpperCase().trim() : 'UMUM';
         const ekspedisi = sourceType === 'INSTAN_PDF' ? 'INSTAN & SAMEDAY' : standardizeCourierName(rawEksp);
-        const orderNo = idxOrderNo !== -1 ? (cols[idxOrderNo] || '').toUpperCase() : '';
+
+        let orderNo = '';
+        if (idxOrderNo !== -1 && cols[idxOrderNo]) {
+            orderNo = String(cols[idxOrderNo]).toUpperCase().replace(/[^A-Z0-9-]/g, '');
+        }
 
         let cvPt = defaultCv;
         if ((!cvPt || cvPt === 'AUTO') && idxCv !== -1 && cols[idxCv]) {
-            cvPt = cols[idxCv].toUpperCase();
+            cvPt = cols[idxCv].toUpperCase().trim();
         }
         if (!cvPt || cvPt === 'AUTO') cvPt = 'UMUM';
 
-        const destCity = idxCity !== -1 ? (cols[idxCity] || '').toUpperCase() : '';
+        const destCity = idxCity !== -1 && cols[idxCity] ? cols[idxCity].toUpperCase().trim() : '';
 
         records.push({
-            packet_key: awb,
-            awb,
+            packet_key: rawAwbVal,
+            awb: rawAwbVal,
             order_number: orderNo,
-            raw_sku: rawSku,
+            raw_sku: rawSkuVal,
             qty,
             ekspedisi,
             raw_ekspedisi: rawEksp,
@@ -173,7 +279,6 @@ function buildCanonicalKey(itemsArr) {
         .join('|');
 }
 
-// Memecah 1 token SKU terhadap Master SKU Utama + Smart Formula (misal HL50(2+1) -> HL50 qty 3, JLP-1 -> JLP qty 1)
 function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
     let clean = normalizePdfHomoglyphs(String(tokenStr || '').trim().toUpperCase());
     if (!clean) return null;
@@ -187,12 +292,12 @@ function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
 
     const masters = getMasterSkuList();
 
-    // 1. Cocok persis dengan Master SKU Utama (misal "HL50", "HL100", "XYZN", "JLP")
+    // 1. Cocok persis dengan Master SKU Utama (misal "XYZT", "XYZN", "BBLS", "HL50")
     if (masters.includes(clean)) {
         return { sku: clean, qty: multiplierQty };
     }
 
-    // 2. Pola Promo Kurung: [MASTER](A+B) atau [MASTER](A+B+C), misal HL50(2+1) -> HL50 qty 3, HL10(3+1) -> HL10 qty 4
+    // 2. Pola Promo Kurung: [MASTER](A+B), misal HL50(2+1) -> HL50 qty 3
     const promoParenMatch = clean.match(/^([A-Z0-9]+)\((\d+(?:\+\d+)+)\)$/);
     if (promoParenMatch && masters.includes(promoParenMatch[1])) {
         const sumQty = promoParenMatch[2].split('+').reduce((acc, n) => acc + (parseInt(n, 10) || 0), 0);
@@ -201,7 +306,7 @@ function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
         }
     }
 
-    // 3. Pola Strip Angka: [MASTER]-[ANGKA], misal JLP-1 -> JLP qty 1, XYZ-2 -> XYZ qty 2
+    // 3. Pola Strip Angka: [MASTER]-[ANGKA], misal JLP-1 -> JLP qty 1
     const dashQtyMatch = clean.match(/^([A-Z0-9]+)-(\d+)$/);
     if (dashQtyMatch && masters.includes(dashQtyMatch[1])) {
         const q = parseInt(dashQtyMatch[2], 10) || 1;
@@ -226,7 +331,7 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
     const cleanCode = normalizePdfHomoglyphs(String(rawSku || '').trim().toUpperCase());
     const multiplierQty = parseInt(qtyVal, 10) || 1;
 
-    // Prioritas 1: Kamus Paket kustom di Supabase (jika memang didaftarkan khusus)
+    // Prioritas 1: Kamus Paket kustom di Supabase
     if (dict && dict[cleanCode] && Array.isArray(dict[cleanCode].mapped_items)) {
         const merged = {};
         dict[cleanCode].mapped_items.forEach(it => {
@@ -238,13 +343,13 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
         return { resolved: true, items };
     }
 
-    // Prioritas 2: Master SKU Utama + Smart Formula ((2+1), -1, dll.)
+    // Prioritas 2: Master SKU Utama + Smart Formula
     const directMaster = parseSingleTokenAgainstMaster(cleanCode, multiplierQty);
     if (directMaster) {
         return { resolved: true, items: [directMaster] };
     }
 
-    // Prioritas 3: Gabungan paket dipisah '+' atau '-', misal "XYZN-XYZN", "XYZB-XYZB", "HL50(2+1) + JLP-1"
+    // Prioritas 3: Gabungan paket dipisah '+' atau '-', misal "XYZT-XYZN", "BBLS-XYZT", "XYZ-XYZT"
     if (/^[A-Z0-9()]+(?:\s*[+-]\s*[A-Z0-9()]+)+$/.test(cleanCode)) {
         const parts = cleanCode.split(/\s*[+-]\s*/).filter(Boolean);
         const merged = {};
@@ -288,12 +393,10 @@ async function processPasteInput(sourceType) {
     }
 
     if (rawRecords.length === 0) {
-        return alert('Tidak ditemukan baris data di bawah header.');
+        return alert('Tidak ditemukan baris data valid di bawah header.');
     }
 
-    // ATOMIC PACKET VALIDATION:
-    // Kumpulkan dulu semua baris per Resi agar jika 1 resi punya 2 item & 1 belum dikenal,
-    // seluruh resi ditahan utuh (tidak pernah tersimpan setengah paket!)
+    // ATOMIC PACKET VALIDATION
     const rawGrouped = {};
     const unknownCodes = new Set();
 
@@ -488,7 +591,8 @@ function handleExcelUpload(event, targetTextareaId) {
     reader.onload = (e) => {
         const wb = XLSX.read(e.target.result, { type: 'array' });
         const ws = wb.Sheets[wb.SheetNames[0]];
-        document.getElementById(targetTextareaId).value = XLSX.utils.sheet_to_csv(ws, { FS: '\t' });
+        // raw: false menjaga Order ID 18 digit tetap utuh (tidak berubah jadi 5.87E+17)
+        document.getElementById(targetTextareaId).value = XLSX.utils.sheet_to_csv(ws, { FS: '\t', raw: false });
     };
     reader.readAsArrayBuffer(file);
 }
