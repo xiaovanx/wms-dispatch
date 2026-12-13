@@ -20,15 +20,31 @@
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen font-sans pb-16">
 
-    <!-- LOGIN OVERLAY -->
+    <!-- LOGIN & DAFTAR AKUN SCANNER OVERLAY -->
     <div id="loginBox" class="fixed inset-0 bg-slate-900/95 z-50 flex items-center justify-center p-4">
-        <div class="bg-white border border-slate-200 rounded-2xl p-6 w-full max-w-sm shadow-2xl">
-            <h1 class="text-xl font-extrabold text-teal-600 mb-1">WMS Dispatch Scanner</h1>
-            <p class="text-xs text-slate-500 mb-5">Masuk menggunakan akun PIC Gudang</p>
-            <form id="loginForm" class="space-y-4">
+        <div class="bg-white border border-slate-200 rounded-2xl p-6 w-full max-w-sm shadow-2xl space-y-4">
+            <div>
+                <h1 class="text-xl font-extrabold text-teal-600">WMS Dispatch Scanner</h1>
+                <p id="authSubtitle" class="text-xs text-slate-500 mt-0.5">Masuk menggunakan akun PIC Gudang</p>
+            </div>
+
+            <!-- Switch Tab Masuk / Daftar Akun -->
+            <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                <button type="button" id="tabAuthLogin" onclick="setAuthMode('LOGIN')"
+                    class="py-2 rounded-lg text-xs font-extrabold bg-white text-teal-700 shadow-2xs transition">
+                    Masuk
+                </button>
+                <button type="button" id="tabAuthRegister" onclick="setAuthMode('REGISTER')"
+                    class="py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition">
+                    Daftar (@nsr.com)
+                </button>
+            </div>
+
+            <!-- Form Masuk -->
+            <form id="loginForm" class="space-y-3.5">
                 <div>
                     <label class="block text-xs font-semibold text-slate-600 mb-1">Email Akun</label>
-                    <input type="email" id="loginEmail" required placeholder="irvan@wms.local"
+                    <input type="email" id="loginEmail" required placeholder="valencia@nsr.com"
                         class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-teal-500">
                 </div>
                 <div>
@@ -39,7 +55,26 @@
                 <button type="submit" id="btnLoginSubmit" class="w-full bg-teal-600 hover:bg-teal-500 text-white font-bold py-3 rounded-xl transition shadow">
                     Masuk & Mulai Scan
                 </button>
-                <p id="loginError" class="text-xs text-rose-600 hidden"></p>
+                <p id="loginError" class="text-xs text-rose-600 hidden bg-rose-50 border border-rose-200 p-2 rounded-lg"></p>
+            </form>
+
+            <!-- Form Daftar Akun Langsung (@nsr.com) -->
+            <form id="registerForm" class="hidden space-y-3.5">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Email Scanner (@nsr.com)</label>
+                    <input type="email" id="regEmail" required placeholder="valencia@nsr.com"
+                        class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-teal-500">
+                    <p class="text-[11px] text-slate-500 mt-1">Nama PIC otomatis diambil dari sebelum <code class="font-bold">@nsr.com</code> (contoh: <b class="text-teal-700">valencia</b>).</p>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1">Password</label>
+                    <input type="password" id="regPassword" required minlength="4" placeholder="Minimal 4 karakter"
+                        class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-teal-500">
+                </div>
+                <button type="submit" id="btnRegisterSubmit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-3 rounded-xl transition shadow">
+                    Buat Akun Scanner & Masuk
+                </button>
+                <p id="registerFeedback" class="text-xs hidden p-2 rounded-lg"></p>
             </form>
         </div>
     </div>
@@ -91,18 +126,35 @@
 
             <!-- LANGKAH 1: ISI / PILIH SKU FISIK TERLEBIH DAHULU -->
             <div class="bg-amber-50/70 border border-amber-200 rounded-xl p-2.5 space-y-2">
-                <div class="flex items-center justify-between">
-                    <span class="text-[11px] font-extrabold text-amber-900">1. Isi / Pilih SKU Fisik Dulu:</span>
-                    <button type="button" onclick="openPresetManagerModal()"
-                        class="text-[11px] font-extrabold text-teal-700 hover:text-teal-800 bg-white border border-teal-300 px-2 py-0.5 rounded-lg shadow-2xs">
-                        ⚙️ Atur List SKU
-                    </button>
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-extrabold text-amber-900">1. Isi / Pilih SKU Fisik:</span>
+                    <div class="flex items-center gap-1.5">
+                        <!-- Tombol Listdown Besar di Sebelah Atur List SKU -->
+                        <button type="button" onclick="toggleSkuListdown()" id="btnSkuListdownToggle"
+                            class="text-xs font-extrabold text-slate-800 hover:text-teal-800 bg-amber-200/80 hover:bg-amber-200 border border-amber-400 px-3 py-1.5 rounded-xl shadow-2xs flex items-center gap-1 transition">
+                            <span>List SKU Lainnya</span>
+                            <span id="skuListdownArrow" class="text-sm leading-none">▾</span>
+                        </button>
+                        <button type="button" onclick="openPresetManagerModal()"
+                            class="text-xs font-extrabold text-teal-800 hover:text-teal-900 bg-white hover:bg-teal-50 border border-teal-300 px-3 py-1.5 rounded-xl shadow-2xs transition">
+                            ⚙️ Atur List SKU
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Panel Listdown Pilihan SKU Lengkap -->
+                <div id="skuListdownPanel" class="hidden bg-white border-2 border-amber-300 rounded-xl p-2 space-y-2 shadow-md">
+                    <div class="flex items-center justify-between px-1">
+                        <span class="text-[11px] font-bold text-slate-600">Pilih SKU dari daftar lengkap:</span>
+                        <button type="button" onclick="toggleSkuListdown(false)" class="text-[11px] font-bold text-rose-600 px-1.5">Tutup ▴</button>
+                    </div>
+                    <div id="skuListdownOptions" class="max-h-44 overflow-y-auto grid grid-cols-2 gap-1.5 pr-0.5"></div>
                 </div>
 
                 <input type="text" id="scanSkuInput" placeholder="Ketik SKU Fisik (Contoh: XYZ4 / JLP8)..." autocomplete="off"
                     class="w-full bg-white border-2 border-amber-400 rounded-xl px-3.5 py-2 text-sm font-mono font-bold uppercase focus:outline-none focus:border-amber-600">
 
-                <!-- Pilihan Cepat Daftar SKU Permanen -->
+                <!-- Maksimal 5 Chip SKU Teratas Berdasarkan Frekuensi Pemakaian -->
                 <div id="skuPresetChipsContainer" class="flex flex-wrap gap-1.5"></div>
 
                 <div class="flex items-center justify-between pt-1 border-t border-amber-200/80 text-[11px]">
@@ -164,7 +216,7 @@
         <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3.5">
             <h2 class="text-center font-extrabold text-base text-slate-800">Hasil Scan:</h2>
 
-            <!-- POPUP / BANNER JUMLAH TERKIRIM SESI INI (BERTAHAN SAMPAI REFRESH / SCAN BARU) -->
+            <!-- POPUP / BANNER JUMLAH TERKIRIM SESI INI -->
             <div id="latestSessionBox" class="hidden rounded-2xl border-2 border-teal-500 bg-teal-50 p-3.5 shadow-sm space-y-2">
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
@@ -183,7 +235,6 @@
                     </span>
                 </div>
 
-                <!-- Peringatan Urutan Terdekat Jika Ada Paket Salah di Antrean -->
                 <div id="sessionErrorPositionBox" class="hidden bg-rose-100 border border-rose-300 rounded-xl p-2.5 text-xs text-rose-950 space-y-1.5">
                     <div class="font-extrabold text-rose-800 flex items-center gap-1">
                         <span>⚠️ Ditemukan Paket SALAH dalam Antrean Sesi Ini:</span>
@@ -268,13 +319,13 @@
 
     </main>
 
-    <!-- MODAL KELOLA DAFTAR SKU PRESET (PERMANEN, EDIT, HAPUS, GESER URUTAN) -->
+    <!-- MODAL KELOLA DAFTAR SKU PRESET (PERMANEN, EDIT, HAPUS, GESER URUTAN, RESET DEFAULT) -->
     <div id="presetManagerModal" class="hidden fixed inset-0 bg-slate-900/80 z-50 flex items-center justify-center p-4">
         <div class="bg-white border border-slate-200 rounded-2xl p-5 w-full max-w-md space-y-4 shadow-2xl max-h-[90vh] flex flex-col">
             <div class="flex justify-between items-center border-b border-slate-200 pb-2.5">
                 <div>
                     <h3 class="font-extrabold text-base text-slate-800">Atur Daftar Pilihan SKU</h3>
-                    <p class="text-[11px] text-slate-500">Tersimpan permanen & bisa diatur urutan posisinya.</p>
+                    <p class="text-[11px] text-slate-500">5 SKU teratas tampil di layar utama berdasarkan frekuensi pakai.</p>
                 </div>
                 <button type="button" onclick="closePresetManagerModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg px-2">✕</button>
             </div>
@@ -290,9 +341,13 @@
 
             <div id="presetManagerList" class="flex-1 overflow-y-auto space-y-2 pr-1"></div>
 
-            <div class="pt-2 border-t border-slate-200">
+            <div class="pt-2 border-t border-slate-200 flex gap-2">
+                <button type="button" onclick="resetSkuPresetsToDefault()"
+                    class="bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold py-2.5 px-3 rounded-xl text-xs">
+                    Reset Default
+                </button>
                 <button type="button" onclick="closePresetManagerModal()"
-                    class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 rounded-xl text-xs">
+                    class="flex-1 bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 rounded-xl text-xs">
                     Selesai & Tutup
                 </button>
             </div>
@@ -313,7 +368,6 @@
                 <button type="button" onclick="closeEditScanModal()" class="text-slate-400 hover:text-slate-700 font-bold text-lg px-2">✕</button>
             </div>
 
-            <!-- Area Kamera Otomatis saat Mode Edit Resi -->
             <div class="space-y-2">
                 <div class="flex items-center justify-between">
                     <label class="text-xs font-bold text-slate-700">Nomor Resi (AWB):</label>
@@ -357,96 +411,96 @@
     <script src="config.js"></script>
     <script>
         // =====================================================================
-        // PARSER SKU CERDAS & GLOBAL (TANPA TANDA KURUNG: JLP8 TETAP JLP8)
+        // DAFTAR SKU DEFAULT UNTUK AKUN SCANNER BARU
         // =====================================================================
-        window.parseScannedSkuString = function(rawStr) {
-            const clean = String(rawStr || '').trim().toUpperCase();
-            if (!clean) return [];
+        const DEFAULT_SCANNER_SKU_PRESETS = [
+            'XYZT1',
+            'XYZT2',
+            'XYZT3',
+            'XYZO1',
+            'XYZO2',
+            'XYZ1',
+            'XYZ2',
+            'XYZ3',
+            'XYZF1',
+            'XYZF2',
+            'XYZF3',
+            'XYZN1',
+            'XYZN2',
+            'XYZN3',
+            'XYZN4',
+            'XYZN5',
+            'XYZN10',
+            'XYZT1XYZN1',
+            'XYZT1XYZO1',
+            'XYZT1XYZ1',
+            'XYZT1XYZF1',
+            'XYZT1XYZO1XYZN1',
+            'XYZT1XYZO1XYZF1',
+            'XYZT1XYZO1XYZ1',
+            'XYZT1XYZF1XYZN1',
+            'XYZT1XYZ1XYZF1',
+            'XYZT1XYZO1XYZF1XYZN1'
+        ];
 
-            const itemMap = {};
-            const addSku = (skuCode, qtyVal) => {
-                const s = String(skuCode || '').replace(/[^A-Z]/g, '');
-                const q = parseInt(qtyVal, 10) || 1;
-                if (s) itemMap[s] = (itemMap[s] || 0) + q;
+        // Fallback parser jika config.js belum memuat parseScannedSkuString
+        if (typeof window.parseScannedSkuString !== 'function') {
+            window.parseScannedSkuString = function(rawStr, orderQty = 1) {
+                const clean = String(rawStr || '').trim().toUpperCase();
+                if (!clean) return [];
+                const mult = Math.max(1, parseInt(orderQty, 10) || 1);
+                const map = {};
+                const matches = [...clean.matchAll(/([A-Z]+)(\d*)/g)];
+                matches.forEach(m => {
+                    if (m[1]) {
+                        const sku = m[1] === 'XYZB' ? 'XYZN' : m[1];
+                        const qty = (parseInt(m[2], 10) || 1) * mult;
+                        map[sku] = (map[sku] || 0) + qty;
+                    }
+                });
+                return Object.keys(map).map(sku => ({ sku, qty: map[sku] }));
             };
+        }
 
-            const normalized = clean.replace(/[()]/g, ' ');
-            const tokens = normalized.split(/[,+;/\s]+/).map(t => t.trim()).filter(Boolean);
+        if (typeof window.buildConvertedSkuLabel !== 'function') {
+            window.buildConvertedSkuLabel = function(itemsArr) {
+                if (!itemsArr || itemsArr.length === 0) return '-';
+                return itemsArr.map(it => `${it.sku}${parseInt(it.qty, 10) || 1}`).join(' + ');
+            };
+        }
 
-            for (let i = 0; i < tokens.length; i++) {
-                const tok = tokens[i];
+        if (typeof window.buildCanonicalKey !== 'function') {
+            window.buildCanonicalKey = function(itemsArr) {
+                if (!itemsArr || itemsArr.length === 0) return '';
+                const merged = {};
+                itemsArr.forEach(it => {
+                    const s = String(it.sku || '').trim().toUpperCase();
+                    const q = parseInt(it.qty, 10) || 1;
+                    if (s) merged[s] = (merged[s] || 0) + q;
+                });
+                return Object.keys(merged).sort().map(k => `${k}:${merged[k]}`).join('|');
+            };
+        }
 
-                if (/^[A-Z]+$/.test(tok) && i + 1 < tokens.length && /^\d+$/.test(tokens[i + 1])) {
-                    addSku(tok, tokens[i + 1]);
-                    i++;
-                    continue;
-                }
-
-                const sepMatch = tok.match(/^([A-Z]+)[X*:](\d+)$/);
-                if (sepMatch) {
-                    addSku(sepMatch[1], sepMatch[2]);
-                    continue;
-                }
-                const revSepMatch = tok.match(/^(\d+)[X*:]([A-Z]+)$/);
-                if (revSepMatch) {
-                    addSku(revSepMatch[2], revSepMatch[1]);
-                    continue;
-                }
-
-                const multiMatches = [...tok.matchAll(/([A-Z]+)(\d*)/g)];
-                if (multiMatches.length > 0 && multiMatches.some(m => m[1])) {
-                    multiMatches.forEach(m => {
-                        if (m[1]) addSku(m[1], m[2] ? parseInt(m[2], 10) : 1);
-                    });
-                }
-            }
-
-            return Object.keys(itemMap).map(sku => ({ sku, qty: itemMap[sku] }));
-        };
-
-        window.buildConvertedSkuLabel = function(itemsArr) {
-            if (!itemsArr || itemsArr.length === 0) return '-';
-            return itemsArr
-                .map(it => (it.qty > 1 ? `${it.sku}${it.qty}` : it.sku))
-                .join(' + ');
-        };
-
-        window.buildCanonicalKey = function(itemsArr) {
-            if (!itemsArr || itemsArr.length === 0) return '';
-            const merged = {};
-            itemsArr.forEach(it => {
-                const s = String(it.sku || it.kode || it.code || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
-                const q = parseInt(it.qty || it.jumlah || 1, 10) || 1;
-                if (s) merged[s] = (merged[s] || 0) + q;
-            });
-            return Object.keys(merged)
-                .sort()
-                .map(k => `${k}:${merged[k]}`)
-                .join('|');
-        };
-
-        // Helper universal untuk mengambil Canonical Key & Label SKU dari row tabel 'orders'
         function extractOrderCanonicalAndLabel(orderObj) {
             if (!orderObj) return { canonical: '', label: '-' };
 
-            // 1. Cek dari raw_items jika array valid
             if (Array.isArray(orderObj.raw_items) && orderObj.raw_items.length > 0) {
-                const canonFromRaw = window.buildCanonicalKey(orderObj.raw_items);
-                if (canonFromRaw) {
-                    const normalizedItems = orderObj.raw_items.map(it => ({
-                        sku: String(it.sku || it.kode || it.code || '').trim().toUpperCase().replace(/[^A-Z]/g, ''),
-                        qty: parseInt(it.qty || it.jumlah || 1, 10) || 1
-                    })).filter(it => it.sku);
+                const normalized = orderObj.raw_items.map(it => ({
+                    sku: String(it.sku || it.kode || it.code || '').trim().toUpperCase(),
+                    qty: parseInt(it.qty || it.jumlah || 1, 10) || 1
+                })).filter(it => it.sku);
+
+                if (normalized.length > 0) {
                     return {
-                        canonical: canonFromRaw,
-                        label: window.buildConvertedSkuLabel(normalizedItems)
+                        canonical: window.buildCanonicalKey(normalized),
+                        label: window.buildConvertedSkuLabel(normalized)
                     };
                 }
             }
 
-            // 2. Fallback parse langsung dari string converted_sku / sku / raw_sku
             const fallbackStr = orderObj.converted_sku || orderObj.sku || orderObj.raw_sku || '';
-            const parsed = window.parseScannedSkuString(fallbackStr);
+            const parsed = window.parseScannedSkuString(fallbackStr, 1);
             if (parsed.length > 0) {
                 return {
                     canonical: window.buildCanonicalKey(parsed),
@@ -454,15 +508,27 @@
                 };
             }
 
-            // 3. Fallback terakhir jika hanya ada canonical_key string
-            if (orderObj.canonical_key) {
-                return {
-                    canonical: String(orderObj.canonical_key).trim().toUpperCase(),
-                    label: fallbackStr || orderObj.canonical_key
-                };
-            }
+            return {
+                canonical: String(orderObj.canonical_key || '').trim().toUpperCase(),
+                label: fallbackStr || '-'
+            };
+        }
 
-            return { canonical: '', label: '-' };
+        function isScannedSkuMatchingOrder(scanCanonical, scanLabel, orderObj) {
+            if (!orderObj) return false;
+            const extracted = extractOrderCanonicalAndLabel(orderObj);
+            const cleanScanText = String(scanLabel || '').toUpperCase().replace(/[^A-Z0-9+]/g, '');
+            const cleanOrderText = String(extracted.label || '').toUpperCase().replace(/[^A-Z0-9+]/g, '');
+
+            if (scanCanonical && extracted.canonical && scanCanonical === extracted.canonical) return true;
+            if (cleanScanText && cleanOrderText && cleanScanText === cleanOrderText) return true;
+
+            const rawOrderSku = String(orderObj.converted_sku || orderObj.sku || orderObj.raw_sku || '')
+                .toUpperCase()
+                .replace(/[^A-Z0-9+]/g, '');
+            if (cleanScanText && rawOrderSku && cleanScanText === rawOrderSku) return true;
+
+            return false;
         }
 
         function getLocalTodayStr() {
@@ -475,7 +541,7 @@
         }
 
         // =====================================================================
-        // STATE APLIKASI USER & PENYIMPANAN PERMANEN PRESET SKU
+        // STATE APLIKASI USER, FREKUENSI SKU & PRESET PERMANEN
         // =====================================================================
         let currentUser = null;
         let currentUsername = 'user';
@@ -485,6 +551,7 @@
         let allTodayScans = [];
         let scanQueue = [];
         let skuPresets = [];
+        let skuUsageFreq = {};
         let activeStatusFilter = 'ALL';
 
         let html5QrScanner = null;
@@ -496,11 +563,14 @@
 
         let autoScanTimer = null;
         let isSyncingBacklog = false;
-
         let lastSubmittedSession = null;
 
         function getPresetStorageKey() {
-            return `wms_sku_presets_v1_${currentUsername}`;
+            return `wms_sku_presets_v2_${currentUsername}`;
+        }
+
+        function getUsageFreqStorageKey() {
+            return `wms_sku_usage_freq_v1_${currentUsername}`;
         }
 
         function loadSkuPresets() {
@@ -508,16 +578,29 @@
                 const saved = localStorage.getItem(getPresetStorageKey());
                 if (saved) {
                     const parsed = JSON.parse(saved);
-                    if (Array.isArray(parsed)) {
+                    if (Array.isArray(parsed) && parsed.length > 0) {
                         skuPresets = parsed;
-                        renderSkuPresetChips();
-                        return;
+                    } else {
+                        skuPresets = [...DEFAULT_SCANNER_SKU_PRESETS];
+                        saveSkuPresets();
                     }
+                } else {
+                    skuPresets = [...DEFAULT_SCANNER_SKU_PRESETS];
+                    saveSkuPresets();
                 }
-            } catch (e) {}
-            skuPresets = ['XYZT1', 'XYZN1', 'XYZ4'];
-            saveSkuPresets();
+            } catch (e) {
+                skuPresets = [...DEFAULT_SCANNER_SKU_PRESETS];
+            }
+
+            try {
+                const freqSaved = localStorage.getItem(getUsageFreqStorageKey());
+                skuUsageFreq = freqSaved ? JSON.parse(freqSaved) : {};
+            } catch (e) {
+                skuUsageFreq = {};
+            }
+
             renderSkuPresetChips();
+            renderSkuListdownOptions();
         }
 
         function saveSkuPresets() {
@@ -525,29 +608,113 @@
                 localStorage.setItem(getPresetStorageKey(), JSON.stringify(skuPresets));
             } catch (e) {}
             renderSkuPresetChips();
+            renderSkuListdownOptions();
         }
 
+        function recordSkuUsageFrequency(rawSkuCode) {
+            const code = String(rawSkuCode || '').trim().toUpperCase().replace(/\s+/g, '');
+            if (!code) return;
+
+            skuUsageFreq[code] = (skuUsageFreq[code] || 0) + 1;
+            if (!skuPresets.includes(code)) {
+                skuPresets.push(code);
+                try {
+                    localStorage.setItem(getPresetStorageKey(), JSON.stringify(skuPresets));
+                } catch (e) {}
+            }
+
+            try {
+                localStorage.setItem(getUsageFreqStorageKey(), JSON.stringify(skuUsageFreq));
+            } catch (e) {}
+
+            renderSkuPresetChips();
+            renderSkuListdownOptions();
+        }
+
+        function getRankedSkuList() {
+            const indexed = skuPresets.map((code, idx) => ({
+                code,
+                idx,
+                freq: skuUsageFreq[code] || 0
+            }));
+            indexed.sort((a, b) => {
+                if (b.freq !== a.freq) return b.freq - a.freq;
+                return a.idx - b.idx;
+            });
+            return indexed.map(item => item.code);
+        }
+
+        // Tampilkan maksimal 5 SKU teratas di layar utama agar proporsional di HP
         function renderSkuPresetChips() {
             const container = document.getElementById('skuPresetChipsContainer');
-            if (!skuPresets || skuPresets.length === 0) {
-                container.innerHTML = `<span class="text-[11px] text-slate-400 italic">Belum ada preset. Klik "Atur List SKU" untuk menambah.</span>`;
+            const ranked = getRankedSkuList();
+            if (!ranked || ranked.length === 0) {
+                container.innerHTML = `<span class="text-[11px] text-slate-400 italic">Belum ada SKU. Klik "Atur List SKU".</span>`;
                 return;
             }
 
-            container.innerHTML = skuPresets.map((code, idx) => `
-                <button type="button" onclick="selectPresetSku('${code}')"
-                    class="bg-white hover:bg-teal-50 active:bg-teal-600 active:text-white border border-slate-300 hover:border-teal-400 text-slate-800 font-mono font-bold text-xs px-2.5 py-1.5 rounded-lg shadow-2xs transition flex items-center gap-1">
-                    <span class="text-[10px] text-slate-400">${idx + 1}.</span>
-                    <span>${code}</span>
-                </button>
-            `).join('');
+            const topFive = ranked.slice(0, 5);
+            container.innerHTML = topFive.map((code, idx) => {
+                const count = skuUsageFreq[code] || 0;
+                return `
+                    <button type="button" onclick="selectPresetSku('${code}')"
+                        class="bg-white hover:bg-teal-50 active:bg-teal-600 active:text-white border border-slate-300 hover:border-teal-400 text-slate-800 font-mono font-bold text-xs px-2.5 py-1.5 rounded-lg shadow-2xs transition flex items-center gap-1">
+                        <span class="text-[10px] text-teal-700 font-extrabold">#${idx + 1}</span>
+                        <span>${code}</span>
+                        ${count > 0 ? `<span class="text-[9px] bg-amber-100 text-amber-800 px-1 rounded">${count}x</span>` : ''}
+                    </button>
+                `;
+            }).join('');
         }
 
-        function selectPresetSku(code) {
+        function renderSkuListdownOptions() {
+            const listEl = document.getElementById('skuListdownOptions');
+            if (!listEl) return;
+
+            const ranked = getRankedSkuList();
+            if (ranked.length === 0) {
+                listEl.innerHTML = `<div class="col-span-2 text-center text-xs text-slate-400 py-3">Daftar kosong.</div>`;
+                return;
+            }
+
+            listEl.innerHTML = ranked.map(code => {
+                const count = skuUsageFreq[code] || 0;
+                return `
+                    <button type="button" onclick="selectPresetSku('${code}', true)"
+                        class="text-left bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-400 rounded-lg px-2.5 py-2 font-mono text-xs font-bold text-slate-800 flex items-center justify-between gap-1 transition">
+                        <span class="truncate">${code}</span>
+                        ${count > 0 ? `<span class="text-[10px] text-teal-700 font-extrabold shrink-0">${count}x</span>` : ''}
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function toggleSkuListdown(forceState = null) {
+            const panel = document.getElementById('skuListdownPanel');
+            const arrow = document.getElementById('skuListdownArrow');
+            const willOpen = forceState !== null ? forceState : panel.classList.contains('hidden');
+
+            if (willOpen) {
+                renderSkuListdownOptions();
+                panel.classList.remove('hidden');
+                arrow.textContent = '▴';
+            } else {
+                panel.classList.add('hidden');
+                arrow.textContent = '▾';
+            }
+        }
+
+        function selectPresetSku(code, closeDropdown = false) {
             const skuEl = document.getElementById('scanSkuInput');
             const awbEl = document.getElementById('scanAwbInput');
 
             skuEl.value = code;
+            recordSkuUsageFrequency(code);
+
+            if (closeDropdown) {
+                toggleSkuListdown(false);
+            }
+
             if (awbEl.value.trim()) {
                 tryEnqueueCurrentScan(true);
             } else {
@@ -581,7 +748,7 @@
             const val = input.value.trim().toUpperCase().replace(/\s+/g, '');
             if (!val) return;
 
-            const parsed = window.parseScannedSkuString(val);
+            const parsed = window.parseScannedSkuString(val, 1);
             if (parsed.length === 0) {
                 return alert('Format SKU tidak valid. Gunakan huruf & angka seperti XYZT1 atau JLP8.');
             }
@@ -590,7 +757,7 @@
                 return alert(`SKU "${val}" sudah ada di dalam daftar.`);
             }
 
-            skuPresets.push(val);
+            skuPresets.unshift(val);
             input.value = '';
             saveSkuPresets();
             renderPresetManagerList();
@@ -621,6 +788,13 @@
             renderPresetManagerList();
         }
 
+        function resetSkuPresetsToDefault() {
+            if (!confirm('Kembalikan daftar SKU ke setelan default lengkap?')) return;
+            skuPresets = [...DEFAULT_SCANNER_SKU_PRESETS];
+            saveSkuPresets();
+            renderPresetManagerList();
+        }
+
         function renderPresetManagerList() {
             const listEl = document.getElementById('presetManagerList');
             if (skuPresets.length === 0) {
@@ -630,7 +804,8 @@
 
             const total = skuPresets.length;
             listEl.innerHTML = skuPresets.map((code, idx) => {
-                const preview = window.buildConvertedSkuLabel(window.parseScannedSkuString(code));
+                const preview = window.buildConvertedSkuLabel(window.parseScannedSkuString(code, 1));
+                const freq = skuUsageFreq[code] || 0;
                 const posOptions = Array.from({ length: total }, (_, i) =>
                     `<option value="${i}" ${i === idx ? 'selected' : ''}>Urutan #${i + 1}</option>`
                 ).join('');
@@ -650,7 +825,7 @@
                         <div class="flex-1 min-w-0">
                             <input type="text" value="${code}" onchange="editSkuPreset(${idx}, this.value)"
                                 class="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-mono font-bold text-slate-800 uppercase">
-                            <span class="text-[10px] text-teal-700 block truncate mt-0.5">Terbaca: ${preview}</span>
+                            <span class="text-[10px] text-teal-700 block truncate mt-0.5">Terbaca: ${preview} • Dipakai: ${freq}x</span>
                         </div>
                         <button type="button" onclick="deleteSkuPreset(${idx})" title="Hapus SKU"
                             class="bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs px-2.5 py-2 rounded-lg">
@@ -662,8 +837,38 @@
         }
 
         // =====================================================================
-        // INISIALISASI & AUTENTIKASI
+        // AUTENTIKASI & DAFTAR AKUN SCANNER (@nsr.com) OTOMATIS TANPA PERMISSION
         // =====================================================================
+        function setAuthMode(mode) {
+            const loginForm = document.getElementById('loginForm');
+            const regForm = document.getElementById('registerForm');
+            const tabLogin = document.getElementById('tabAuthLogin');
+            const tabReg = document.getElementById('tabAuthRegister');
+            const subtitle = document.getElementById('authSubtitle');
+
+            if (mode === 'REGISTER') {
+                loginForm.classList.add('hidden');
+                regForm.classList.remove('hidden');
+                tabReg.className = 'py-2 rounded-lg text-xs font-extrabold bg-emerald-600 text-white shadow-2xs transition';
+                tabLogin.className = 'py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition';
+                subtitle.textContent = 'Buat akun scanner baru menggunakan @nsr.com';
+                document.getElementById('regEmail').focus();
+            } else {
+                regForm.classList.add('hidden');
+                loginForm.classList.remove('hidden');
+                tabLogin.className = 'py-2 rounded-lg text-xs font-extrabold bg-white text-teal-700 shadow-2xs transition';
+                tabReg.className = 'py-2 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition';
+                subtitle.textContent = 'Masuk menggunakan akun PIC Gudang';
+                document.getElementById('loginEmail').focus();
+            }
+        }
+
+        function extractScannerUsernameFromEmail(email) {
+            const clean = String(email || '').trim().toLowerCase();
+            const prefix = clean.split('@')[0] || 'scanner';
+            return prefix.replace(/[^a-z0-9._-]/g, '') || 'scanner';
+        }
+
         async function initUserApp() {
             document.getElementById('headerDateBadge').textContent = todayDate;
             try {
@@ -678,16 +883,18 @@
 
         document.getElementById('loginForm').addEventListener('submit', async (e) => {
             e.preventDefault();
+            const errEl = document.getElementById('loginError');
+            errEl.classList.add('hidden');
+
             const btn = document.getElementById('btnLoginSubmit');
             btn.disabled = true;
             btn.textContent = 'Memproses...';
 
             try {
-                const email = document.getElementById('loginEmail').value.trim();
+                const email = document.getElementById('loginEmail').value.trim().toLowerCase();
                 const password = document.getElementById('loginPassword').value;
                 const { data, error } = await db.auth.signInWithPassword({ email, password });
                 if (error) {
-                    const errEl = document.getElementById('loginError');
                     errEl.textContent = error.message;
                     errEl.classList.remove('hidden');
                 } else if (data && data.user) {
@@ -699,15 +906,111 @@
             }
         });
 
-        async function onUserLoggedIn(user) {
+        document.getElementById('registerForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fbEl = document.getElementById('registerFeedback');
+            fbEl.classList.add('hidden');
+
+            const rawEmail = document.getElementById('regEmail').value.trim().toLowerCase();
+            const password = document.getElementById('regPassword').value;
+
+            if (!rawEmail.endsWith('@nsr.com')) {
+                fbEl.textContent = 'Pendaftaran scanner wajib menggunakan email @nsr.com (contoh: valencia@nsr.com).';
+                fbEl.className = 'text-xs text-rose-700 bg-rose-50 border border-rose-200 p-2.5 rounded-lg';
+                fbEl.classList.remove('hidden');
+                return;
+            }
+
+            const picName = extractScannerUsernameFromEmail(rawEmail);
+            const btn = document.getElementById('btnRegisterSubmit');
+            btn.disabled = true;
+            btn.textContent = 'Membuat Akun Scanner...';
+
+            try {
+                const { data: signUpData, error: signUpErr } = await db.auth.signUp({
+                    email: rawEmail,
+                    password,
+                    options: {
+                        data: {
+                            username: picName,
+                            role: 'scanner'
+                        }
+                    }
+                });
+
+                if (signUpErr) {
+                    fbEl.textContent = 'Gagal mendaftar: ' + signUpErr.message;
+                    fbEl.className = 'text-xs text-rose-700 bg-rose-50 border border-rose-200 p-2.5 rounded-lg';
+                    fbEl.classList.remove('hidden');
+                    return;
+                }
+
+                let activeUser = signUpData && signUpData.user ? signUpData.user : null;
+                if (!signUpData || !signUpData.session) {
+                    const { data: loginData } = await db.auth.signInWithPassword({
+                        email: rawEmail,
+                        password
+                    });
+                    if (loginData && loginData.user) {
+                        activeUser = loginData.user;
+                    }
+                }
+
+                if (activeUser) {
+                    try {
+                        await db.from('profiles').upsert({
+                            id: activeUser.id,
+                            username: picName,
+                            role: 'scanner'
+                        });
+                    } catch (profErr) {
+                        console.warn('Profile upsert notice:', profErr.message);
+                    }
+
+                    // Set default list SKU untuk akun baru
+                    const defaultKey = `wms_sku_presets_v2_${picName}`;
+                    if (!localStorage.getItem(defaultKey)) {
+                        localStorage.setItem(defaultKey, JSON.stringify(DEFAULT_SCANNER_SKU_PRESETS));
+                    }
+
+                    await onUserLoggedIn(activeUser, picName);
+                } else {
+                    fbEl.textContent = `Akun ${rawEmail} terdaftar. Silakan klik tab "Masuk" untuk login.`;
+                    fbEl.className = 'text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg';
+                    fbEl.classList.remove('hidden');
+                }
+            } catch (err) {
+                fbEl.textContent = 'Terjadi kesalahan: ' + err.message;
+                fbEl.className = 'text-xs text-rose-700 bg-rose-50 border border-rose-200 p-2.5 rounded-lg';
+                fbEl.classList.remove('hidden');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Buat Akun Scanner & Masuk';
+            }
+        });
+
+        async function onUserLoggedIn(user, forcedUsername = null) {
             currentUser = user;
             document.getElementById('loginBox').classList.add('hidden');
 
-            try {
-                const { data: profile } = await db.from('profiles').select('username').eq('id', user.id).maybeSingle();
-                currentUsername = (profile && profile.username) ? profile.username : (user.email ? user.email.split('@')[0] : 'pic');
-            } catch (e) {
-                currentUsername = user.email ? user.email.split('@')[0] : 'pic';
+            const emailPrefix = user.email ? extractScannerUsernameFromEmail(user.email) : 'scanner';
+
+            if (forcedUsername) {
+                currentUsername = forcedUsername;
+            } else {
+                try {
+                    const { data: profile } = await db
+                        .from('profiles')
+                        .select('username')
+                        .eq('id', user.id)
+                        .maybeSingle();
+
+                    currentUsername = (profile && profile.username)
+                        ? profile.username
+                        : (user.user_metadata && user.user_metadata.username ? user.user_metadata.username : emailPrefix);
+                } catch (e) {
+                    currentUsername = (user.user_metadata && user.user_metadata.username) ? user.user_metadata.username : emailPrefix;
+                }
             }
 
             document.getElementById('picNameDisplay').textContent = currentUsername;
@@ -726,7 +1029,7 @@
         }
 
         // =====================================================================
-        // SCANNER & ANTREAN (ISI SKU DULU -> SCAN RESI -> FULL MANUAL USER)
+        // SCANNER & ANTREAN
         // =====================================================================
         const awbInputEl = document.getElementById('scanAwbInput');
         const skuInputEl = document.getElementById('scanSkuInput');
@@ -782,12 +1085,14 @@
                 return;
             }
 
-            const parsedCheck = window.parseScannedSkuString(typedSku);
+            const parsedCheck = window.parseScannedSkuString(typedSku, 1);
             if (parsedCheck.length === 0) {
-                alert('Kode SKU tidak dikenali. Contoh format valid: JLP8 atau XYZT1');
+                alert('Kode SKU tidak dikenali. Contoh format valid: JLP8 atau XYZT1XYZN1');
                 skuInputEl.focus();
                 return;
             }
+
+            recordSkuUsageFrequency(typedSku);
 
             const targetOrder = ordersMapByAwb[awb];
             const selectedEksp = document.getElementById('activeCourierSelect').value;
@@ -845,7 +1150,7 @@
 
             box.classList.remove('hidden');
             box.innerHTML = scanQueue.map((item, idx) => ({ item, idx })).reverse().map(({ item, idx }) => {
-                const previewItems = window.parseScannedSkuString(item.sku);
+                const previewItems = window.parseScannedSkuString(item.sku, 1);
                 const previewLabel = window.buildConvertedSkuLabel(previewItems);
                 return `
                     <div class="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs">
@@ -895,7 +1200,7 @@
         }
 
         // =====================================================================
-        // HELPER SIMPAN & UPDATE KE SUPABASE (DENGAN CEK JUMLAH BARIS TERUPDATE)
+        // SIMPAN, UPDATE & VALIDASI KE SUPABASE
         // =====================================================================
         async function saveScanRecordSafe(existingScanId, payload) {
             if (existingScanId) {
@@ -967,7 +1272,7 @@
 
                 for (let i = 0; i < totalInSession; i++) {
                     const q = scanQueue[i];
-                    const parsedItems = window.parseScannedSkuString(q.sku);
+                    const parsedItems = window.parseScannedSkuString(q.sku, 1);
                     const formattedSku = window.buildConvertedSkuLabel(parsedItems);
                     const canonicalKey = window.buildCanonicalKey(parsedItems);
 
@@ -986,7 +1291,7 @@
                         }
                         const extracted = extractOrderCanonicalAndLabel(targetOrder);
                         expectedLabel = extracted.label;
-                        validationStatus = (extracted.canonical && extracted.canonical === canonicalKey) ? 'BENAR' : 'SALAH';
+                        validationStatus = isScannedSkuMatchingOrder(canonicalKey, formattedSku, targetOrder) ? 'BENAR' : 'SALAH';
                     }
 
                     const { data: existingScan } = await db.from('scans')
@@ -1056,9 +1361,6 @@
             }
         }
 
-        // =====================================================================
-        // SINKRONISASI OTOMATIS DATA "BLM INPUT" & CV/PT KOSONG SAAT ADMIN INPUT
-        // =====================================================================
         async function reconcileUnmatchedScansWithOrders() {
             if (isSyncingBacklog || allTodayScans.length === 0) return;
             isSyncingBacklog = true;
@@ -1070,9 +1372,12 @@
                     const targetOrder = ordersMapByAwb[cleanAwb];
                     if (!targetOrder) continue;
 
-                    const scanCanonical = s.canonical_key || window.buildCanonicalKey(s.parsed_items || window.parseScannedSkuString(s.scanned_sku));
-                    const extracted = extractOrderCanonicalAndLabel(targetOrder);
-                    const expectedStatus = (extracted.canonical && scanCanonical === extracted.canonical) ? 'BENAR' : 'SALAH';
+                    const items = (s.parsed_items && s.parsed_items.length > 0)
+                        ? s.parsed_items
+                        : window.parseScannedSkuString(s.scanned_sku, 1);
+                    const scanCanonical = s.canonical_key || window.buildCanonicalKey(items);
+                    const scanLabel = window.buildConvertedSkuLabel(items);
+                    const expectedStatus = isScannedSkuMatchingOrder(scanCanonical, scanLabel, targetOrder) ? 'BENAR' : 'SALAH';
                     const expectedFulfillment = expectedStatus === 'BENAR' ? 'TERPENUHI' : 'CEK_ULANG';
 
                     const nextCvPt = s.cv_pt ? s.cv_pt : (targetOrder.cv_pt || null);
@@ -1110,9 +1415,6 @@
             }
         }
 
-        // =====================================================================
-        // POPUP / KOTAK JUMLAH RESI SESI INI & PERINGATAN URUTAN TERDEKAT
-        // =====================================================================
         function renderLatestSessionCard() {
             const box = document.getElementById('latestSessionBox');
             if (!lastSubmittedSession) {
@@ -1206,7 +1508,7 @@
         }
 
         // =====================================================================
-        // MODAL EDIT RESI & SKU (IKON MATA) + AUTO VALIDASI STATUS & KAMERA
+        // MODAL EDIT RESI & SKU (IKON MATA)
         // =====================================================================
         function openEditScanModal(scanId) {
             const rec = allTodayScans.find(s => String(s.id) === String(scanId));
@@ -1218,7 +1520,7 @@
             const currentCleanSku = window.buildConvertedSkuLabel(
                 rec.parsed_items && rec.parsed_items.length > 0
                     ? rec.parsed_items
-                    : window.parseScannedSkuString(rec.scanned_sku)
+                    : window.parseScannedSkuString(rec.scanned_sku, 1)
             );
             document.getElementById('editModalSkuInput').value = currentCleanSku === '-' ? rec.scanned_sku : currentCleanSku;
 
@@ -1301,7 +1603,7 @@
             const rawSku = document.getElementById('editModalSkuInput').value.trim().toUpperCase().replace(/\s+/g, '');
 
             if (!newAwb) return alert('Nomor resi tidak boleh kosong!');
-            const parsedItems = window.parseScannedSkuString(rawSku);
+            const parsedItems = window.parseScannedSkuString(rawSku, 1);
             if (parsedItems.length === 0) return alert('Format SKU tidak valid!');
 
             const formattedSku = window.buildConvertedSkuLabel(parsedItems);
@@ -1312,8 +1614,9 @@
             btn.textContent = 'Menyimpan & Memvalidasi...';
 
             try {
+                recordSkuUsageFrequency(rawSku);
+
                 const oldAwb = String(editingScanRecord.awb || '').trim().toUpperCase();
-                // Cari order berdasarkan AWB tanpa terkunci tanggal agar pasti ketemu
                 const targetOrder = await fetchOrderByAwbLatest(newAwb);
 
                 let validationStatus = 'KIRIM_DULUAN';
@@ -1327,7 +1630,7 @@
 
                     const extracted = extractOrderCanonicalAndLabel(targetOrder);
                     expectedLabel = extracted.label;
-                    validationStatus = (extracted.canonical && extracted.canonical === canonicalKey) ? 'BENAR' : 'SALAH';
+                    validationStatus = isScannedSkuMatchingOrder(canonicalKey, formattedSku, targetOrder) ? 'BENAR' : 'SALAH';
                 }
 
                 const payload = {
@@ -1342,7 +1645,6 @@
 
                 await saveScanRecordSafe(editingScanRecord.id, payload);
 
-                // Jika resi berubah, kembalikan order lama ke BELUM
                 if (oldAwb !== newAwb && ordersMapByAwb[oldAwb]) {
                     await db.from('orders').update({
                         fulfillment_status: 'BELUM',
@@ -1350,7 +1652,6 @@
                     }).eq('id', ordersMapByAwb[oldAwb].id);
                 }
 
-                // Update status order target (TERPENUHI jika BENAR, CEK_ULANG jika SALAH)
                 if (targetOrder) {
                     const newFulfillment = validationStatus === 'BENAR' ? 'TERPENUHI' : 'CEK_ULANG';
                     await db.from('orders').update({
@@ -1359,7 +1660,6 @@
                     }).eq('id', targetOrder.id);
                 }
 
-                // Perbarui juga status di kotak ringkasan sesi terakhir jika resi ini bagian dari sesi tersebut
                 if (lastSubmittedSession && Array.isArray(lastSubmittedSession.items)) {
                     const idxInSession = lastSubmittedSession.items.findIndex(it => it.awb === oldAwb || it.awb === newAwb);
                     if (idxInSession >= 0) {
@@ -1497,7 +1797,7 @@
                 const cleanSkuDisplay = window.buildConvertedSkuLabel(
                     s.parsed_items && s.parsed_items.length > 0
                         ? s.parsed_items
-                        : window.parseScannedSkuString(s.scanned_sku)
+                        : window.parseScannedSkuString(s.scanned_sku, 1)
                 );
 
                 return `
@@ -1534,7 +1834,7 @@
                 CV_PT: s.cv_pt || '',
                 Ekspedisi: s.ekspedisi,
                 Resi: s.awb,
-                SKU: window.buildConvertedSkuLabel(s.parsed_items || window.parseScannedSkuString(s.scanned_sku)),
+                SKU: window.buildConvertedSkuLabel(s.parsed_items || window.parseScannedSkuString(s.scanned_sku, 1)),
                 Status: s.validation_status,
                 PIC: s.pic_username
             }));
