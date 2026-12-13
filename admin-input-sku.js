@@ -1,7 +1,94 @@
 // =====================================================================
 // admin-input-sku.js
-// Pemrosesan Inputan Ana, Kilat, Simpan PDF, dan Kamus SKU
+// Parser Spreadsheet/TSV, Inputan Ana, Kilat, Simpan PDF, dan Kamus SKU
 // =====================================================================
+
+function standardizeCourierName(rawCourier) {
+    const c = String(rawCourier || '').trim().toUpperCase();
+    if (!c) return 'UMUM';
+    if (/(INSTAN|INSTANT|SAMEDAY|SAME\s*DAY|GOSEND|GOJEK|GRAB|LALAMOVE|BORZO)/i.test(c)) {
+        return 'INSTAN & SAMEDAY';
+    }
+    if (/J&T|JNT/i.test(c)) return 'JNT';
+    if (/SPX|SHOPEE/i.test(c)) return 'SPX';
+    if (/NINJA/i.test(c)) return 'NINJA';
+    if (/JNE/i.test(c)) return 'JNE';
+    if (/SICEPAT/i.test(c)) return 'SICEPAT';
+    if (/ANTERAJA/i.test(c)) return 'ANTERAJA';
+    if (/GOTO/i.test(c)) return 'GOTO LOG';
+    if (/ID\s*EXPRESS|IDX/i.test(c)) return 'ID EXPRESS';
+    return c;
+}
+
+function parseSpreadsheetText(rawText, sourceType, defaultCv) {
+    const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+    if (lines.length < 2) {
+        throw new Error('Format data tidak valid: Minimal harus ada 1 baris Header dan 1 baris data di bawahnya.');
+    }
+
+    const delimiter = lines[0].includes('\t') ? '\t' : (lines[0].includes(';') ? ';' : ',');
+    const headers = lines[0].split(delimiter).map(h => h.trim().toLowerCase());
+
+    const findCol = (keywords) => headers.findIndex(h => keywords.some(k => h === k || h.includes(k)));
+
+    const idxAwb = findCol(['resi', 'awb', 'tracking', 'no. resi', 'no resi', 'nomor resi']);
+    const idxSku = findCol(['seller sku', 'sku', 'kode produk', 'kode barang', 'produk']);
+    const idxQty = findCol(['qty', 'jumlah', 'kuantitas', 'total qty']);
+    const idxEksp = findCol(['ekspedisi', 'kurir', 'jasa kirim', 'pengiriman', 'courier']);
+    const idxOrderNo = findCol(['no. pesanan', 'no pesanan', 'nomor pesanan', 'order id', 'nomor order', 'kode pengambilan']);
+    const idxCv = findCol(['cv/pt', 'cv', 'pt', 'entitas', 'toko', 'perusahaan']);
+    const idxCity = findCol(['alamat', 'kota', 'kabupaten', 'tujuan', 'city', 'penerima']);
+
+    if (idxAwb === -1 || idxSku === -1) {
+        throw new Error('Header wajib memiliki minimal kolom "Resi" dan "SKU"!');
+    }
+
+    const records = [];
+    for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(delimiter).map(c => c.trim());
+        const awb = (cols[idxAwb] || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+        const rawSku = (cols[idxSku] || '').toUpperCase();
+        if (!awb || !rawSku) continue;
+
+        const qty = idxQty !== -1 ? (parseInt(cols[idxQty], 10) || 1) : 1;
+        const rawEksp = idxEksp !== -1 ? (cols[idxEksp] || 'UMUM').toUpperCase() : 'UMUM';
+        const ekspedisi = sourceType === 'INSTAN_PDF' ? 'INSTAN & SAMEDAY' : standardizeCourierName(rawEksp);
+        const orderNo = idxOrderNo !== -1 ? (cols[idxOrderNo] || '').toUpperCase() : '';
+
+        let cvPt = defaultCv;
+        if ((!cvPt || cvPt === 'AUTO') && idxCv !== -1 && cols[idxCv]) {
+            cvPt = cols[idxCv].toUpperCase();
+        }
+        if (!cvPt || cvPt === 'AUTO') cvPt = 'UMUM';
+
+        const destCity = idxCity !== -1 ? (cols[idxCity] || '').toUpperCase() : '';
+
+        records.push({
+            packet_key: awb,
+            awb,
+            order_number: orderNo,
+            raw_sku: rawSku,
+            qty,
+            ekspedisi,
+            raw_ekspedisi: rawEksp,
+            cv_pt: cvPt,
+            destination_city: destCity
+        });
+    }
+
+    return records;
+}
+
+function buildConvertedSkuLabel(itemsArr) {
+    return itemsArr.map(it => `${it.sku}${it.qty}`).join(' + ');
+}
+
+function buildCanonicalKey(itemsArr) {
+    return [...itemsArr]
+        .sort((a, b) => a.sku.localeCompare(b.sku))
+        .map(it => `${it.sku}:${it.qty}`)
+        .join('|');
+}
 
 function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
     const cleanCode = normalizePdfHomoglyphs(String(rawSku || '').trim().toUpperCase());
