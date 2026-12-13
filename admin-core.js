@@ -1,14 +1,16 @@
 // =====================================================================
 // admin-core.js
-// Autentikasi Admin, Reload Dashboard, Monitoring, Edit Modal, Batch Aksi,
+// Autentikasi Admin Anti-Macet, Reload Dashboard, Monitoring, Edit Modal,
 // Validasi Order-Insensitive (XYZT1XYZN1 == XYZN1XYZT1),
 // Tutup Buku Harian, Seleksi Titipan Besok, dan Auto-Cleanup Tengah Malam
 // =====================================================================
 
-// Pengaman global agar tidak pernah muncul "renderPivotTable is not defined"
-// meskipun admin-reports.js belum termuat atau tidak ada di admin.html
+// Pengaman global agar fungsi lintas file tidak pernah melempar ReferenceError
 window.renderPivotTable = window.renderPivotTable || function () {};
 window.renderProductAndEkspedisiReports = window.renderProductAndEkspedisiReports || function () {};
+window.normalizePdfHomoglyphs = window.normalizePdfHomoglyphs || function (str) {
+    return String(str || '').replace(/[\u200B-\u200D\uFEFF]/g, '');
+};
 
 let allOrders = [];
 let allScans = [];
@@ -21,13 +23,13 @@ let editingMatchedScanObj = null;
 let selectedMonitorAwbs = new Set();
 let pendingDeleteTargets = { awbs: [], orderIds: [], scanIds: [] };
 let closeBookSourceDate = '';
+let adminRealtimeChannel = null;
 
 function showAdminToast(message, type = 'success') {
     let toast = document.getElementById('adminFloatingToast');
     if (!toast) {
         toast = document.createElement('div');
         toast.id = 'adminFloatingToast';
-        toast.className = 'fixed bottom-5 right-5 z-[9999] max-w-md px-4 py-3 rounded-xl shadow-2xl border text-xs font-semibold transition-all duration-300';
         document.body.appendChild(toast);
     }
     const styles = type === 'error'
@@ -63,13 +65,38 @@ function getNextIsoDate(isoDateStr) {
     return `${y}-${m}-${day}`;
 }
 
+// Helper pembatas waktu request agar tidak menggantung selamanya saat sinyal lambat
+function withTimeout(promise, ms = 12000, label = 'Koneksi database') {
+    return Promise.race([
+        promise,
+        new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`${label} terlalu lama (timeout ${ms / 1000} detik). Periksa koneksi internet Anda.`)), ms)
+        )
+    ]);
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
     const todayIso = getLocalTodayIso();
-    document.getElementById('sessionDatePicker').value = todayIso;
+    const picker = document.getElementById('sessionDatePicker');
+    if (picker) picker.value = todayIso;
     selectedDate = todayIso;
 
-    const { data: { session } } = await db.auth.getSession();
-    if (session) await verifyAndEnterAdmin(session.user);
+    try {
+        if (typeof db === 'undefined') {
+            throw new Error('Konfigurasi Supabase (supabase-config.js) gagal dimuat.');
+        }
+        const { data: { session } } = await withTimeout(db.auth.getSession(), 10000, 'Cek sesi login');
+        if (session && session.user) {
+            await verifyAndEnterAdmin(session.user);
+        }
+    } catch (err) {
+        console.warn('Auto-session check:', err.message);
+        const errEl = document.getElementById('admLoginError');
+        if (errEl) {
+            errEl.textContent = err.message;
+            errEl.classList.remove('hidden');
+        }
+    }
 });
 
 document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
@@ -80,40 +107,75 @@ document.getElementById('adminLoginForm').addEventListener('submit', async (e) =
     btn.disabled = true;
     btn.textContent = 'Memeriksa akun...';
 
-    const { data, error } = await db.auth.signInWithPassword({
-        email: document.getElementById('admEmail').value.trim(),
-        password: document.getElementById('admPass').value
-    });
+    try {
+        if (typeof db === 'undefined') {
+            throw new Error('Konfigurasi Supabase (supabase-config.js) tidak ditemukan.');
+        }
 
-    btn.disabled = false;
-    btn.textContent = 'Masuk Dashboard Admin';
+        const { data, error } = await withTimeout(
+            db.auth.signInWithPassword({
+                email: document.getElementById('admEmail').value.trim(),
+                password: document.getElementById('admPass').value
+            }),
+            15000,
+            'Autentikasi login'
+        );
 
-    if (error) {
-        errEl.textContent = 'Gagal masuk: ' + error.message;
+        if (error) {
+            throw new Error('Gagal masuk: ' + error.message);
+        }
+
+        btn.textContent = 'Memverifikasi hak Admin...';
+        await verifyAndEnterAdmin(data.user);
+    } catch (err) {
+        errEl.textContent = err.message || 'Terjadi kesalahan saat masuk.';
         errEl.classList.remove('hidden');
-        return;
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Masuk Dashboard Admin';
     }
-    await verifyAndEnterAdmin(data.user);
 });
 
 async function verifyAndEnterAdmin(user) {
-    const { data: profile } = await db.from('profiles').select('*').eq('id', user.id).single();
-    if (!profile || profile.role !== 'admin') {
+    const { data: profile, error: profErr } = await withTimeout(
+        db.from('profiles').select('*').eq('id', user.id).single(),
+        12000,
+        'Memuat profil admin'
+    );
+
+    if (profErr || !profile || profile.role !== 'admin') {
         await db.auth.signOut();
-        alert('Akses ditolak! Akun ini bukan Admin.');
-        return;
+        throw new Error('Akses ditolak! Akun ini tidak terdaftar sebagai Admin.');
     }
-    document.getElementById('admNameLabel').textContent = profile.full_name;
-    document.getElementById('adminLoginBox').classList.add('hidden');
 
-    await loadSkuMappings();
-    await reloadDashboard();
-    await checkStalePreviousDaysData();
+    // Langsung buka layar dashboard begitu role Admin terverifikasi
+    const nameLabel = document.getElementById('admNameLabel');
+    if (nameLabel) nameLabel.textContent = profile.full_name || user.email;
+    const loginBox = document.getElementById('adminLoginBox');
+    if (loginBox) loginBox.classList.add('hidden');
 
-    db.channel('admin-realtime')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => reloadDashboard())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => reloadDashboard())
-        .subscribe();
+    // Muat kamus SKU & data dashboard dengan pengaman agar tidak memblokir UI
+    try {
+        if (typeof loadSkuMappings === 'function') {
+            await loadSkuMappings();
+        }
+    } catch (e) {
+        console.warn('loadSkuMappings warning:', e);
+    }
+
+    try {
+        await reloadDashboard();
+    } catch (e) {
+        console.warn('reloadDashboard warning:', e);
+        showAdminToast('⚠️ Sebagian data gagal dimuat: ' + e.message, 'warning');
+    }
+
+    if (!adminRealtimeChannel) {
+        adminRealtimeChannel = db.channel('admin-realtime')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => reloadDashboard())
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => reloadDashboard())
+            .subscribe();
+    }
 }
 
 async function logoutAdmin() {
