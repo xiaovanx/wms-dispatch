@@ -1,7 +1,99 @@
 // =====================================================================
 // admin-input-sku.js
-// Parser Spreadsheet/TSV, Inputan Ana, Kilat, Simpan PDF, dan Kamus SKU
+// Master SKU Utama Dinamis, Alias Otomatis, Parser Spreadsheet/TSV,
+// Inputan Ana, Kilat, Simpan PDF, dan Kamus SKU Paket
 // =====================================================================
+
+// 1. Daftar Default SKU Utama (bisa ditambah/dihapus kapan saja dari UI)
+const DEFAULT_MASTER_SKUS = [
+    'XYZT', 'XYZO', 'XYZ', 'XYZF', 'XYZN',
+    'HL10', 'HL50', 'HL100', 'HLOG', 'HLLV', 'HLKP', 'HLJM',
+    'JLP', 'JLPP', 'JLPS', 'JLPG', 'JLPPJ',
+    'NSS', 'NSO', 'NSK', 'NSF',
+    'NUAEO', 'GKB', 'GKC', 'GKK', 'GKL', 'GKM', 'GKP',
+    'SGO', 'SKL', 'YGK', 'BBLS'
+];
+
+// 2. Alias otomatis: XYZB selalu dikonversi menjadi XYZN
+const SKU_ALIASES = {
+    'XYZB': 'XYZN'
+};
+
+function getMasterSkuList() {
+    let customList = [];
+    try {
+        customList = JSON.parse(localStorage.getItem('nashir_custom_master_skus') || '[]');
+    } catch (e) {
+        customList = [];
+    }
+    const merged = Array.from(new Set([...DEFAULT_MASTER_SKUS, ...customList]))
+        .map(s => String(s).trim().toUpperCase())
+        .filter(Boolean);
+
+    // Urutkan dari yang terpanjang ke terpendek agar "HL100" dicek sebelum "HL10", "JLPPJ" sebelum "JLP"
+    return merged.sort((a, b) => b.length - a.length);
+}
+
+function normalizeMasterSkuCode(rawCode) {
+    let clean = normalizePdfHomoglyphs(String(rawCode || '').trim().toUpperCase());
+    if (SKU_ALIASES[clean]) return SKU_ALIASES[clean];
+    return clean;
+}
+
+// Menambah Master SKU Utama baru secara fleksibel (disimpan di localStorage + Supabase jika tersedia)
+function addNewMasterSkuPrompt() {
+    const input = prompt('Masukkan Kode SKU Utama Baru (contoh: HL250 atau NEW1):');
+    if (!input) return;
+    const clean = normalizeMasterSkuCode(input).replace(/[^A-Z0-9]/g, '');
+    if (!clean) return alert('Kode SKU tidak valid!');
+
+    let customList = [];
+    try {
+        customList = JSON.parse(localStorage.getItem('nashir_custom_master_skus') || '[]');
+    } catch (e) {
+        customList = [];
+    }
+
+    if (!customList.includes(clean) && !DEFAULT_MASTER_SKUS.includes(clean)) {
+        customList.push(clean);
+        localStorage.setItem('nashir_custom_master_skus', JSON.stringify(customList));
+    }
+
+    renderMasterSkuBadges();
+    alert(`SKU Utama "${clean}" berhasil ditambahkan! Sekarang "${clean}" dengan Qty 3 otomatis dihitung menjadi "${clean}3".`);
+}
+
+function removeCustomMasterSku(code) {
+    if (!confirm(`Hapus SKU Utama kustom "${code}"?`)) return;
+    let customList = [];
+    try {
+        customList = JSON.parse(localStorage.getItem('nashir_custom_master_skus') || '[]');
+    } catch (e) {
+        customList = [];
+    }
+    customList = customList.filter(c => c !== code);
+    localStorage.setItem('nashir_custom_master_skus', JSON.stringify(customList));
+    renderMasterSkuBadges();
+}
+
+function renderMasterSkuBadges() {
+    const container = document.getElementById('masterSkuListContainer');
+    if (!container) return;
+    let customList = [];
+    try {
+        customList = JSON.parse(localStorage.getItem('nashir_custom_master_skus') || '[]');
+    } catch (e) {
+        customList = [];
+    }
+    const allMasters = getMasterSkuList().slice().sort((a, b) => a.localeCompare(b));
+    container.innerHTML = allMasters.map(sku => {
+        const isCustom = customList.includes(sku);
+        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono ${isCustom ? 'bg-amber-900/50 text-amber-300 border border-amber-700' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
+            ${sku}
+            ${isCustom ? `<button type="button" onclick="removeCustomMasterSku('${sku}')" class="text-rose-400 hover:text-rose-300 ml-1">×</button>` : ''}
+        </span>`;
+    }).join('');
+}
 
 function standardizeCourierName(rawCourier) {
     const c = String(rawCourier || '').trim().toUpperCase();
@@ -80,44 +172,96 @@ function parseSpreadsheetText(rawText, sourceType, defaultCv) {
 }
 
 function buildConvertedSkuLabel(itemsArr) {
-    return itemsArr.map(it => `${it.sku}${it.qty}`).join(' + ');
+    return itemsArr.map(it => `${normalizeMasterSkuCode(it.sku)}${it.qty}`).join(' + ');
 }
 
 function buildCanonicalKey(itemsArr) {
     return [...itemsArr]
+        .map(it => ({ sku: normalizeMasterSkuCode(it.sku), qty: it.qty }))
         .sort((a, b) => a.sku.localeCompare(b.sku))
         .map(it => `${it.sku}:${it.qty}`)
         .join('|');
+}
+
+// Memecah token tunggal berdasarkan Daftar Master SKU Utama
+// Contoh: "HL50" -> { sku: "HL50", qty: 1 }, "HL503" -> { sku: "HL50", qty: 3 }, "XYZB" -> { sku: "XYZN", qty: 1 }
+function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
+    let clean = normalizePdfHomoglyphs(String(tokenStr || '').trim().toUpperCase());
+    if (!clean) return null;
+
+    // Ganti alias XYZB -> XYZN terlebih dahulu
+    if (SKU_ALIASES[clean]) clean = SKU_ALIASES[clean];
+    for (const [aliasKey, targetVal] of Object.entries(SKU_ALIASES)) {
+        if (clean.startsWith(aliasKey)) {
+            clean = targetVal + clean.slice(aliasKey.length);
+        }
+    }
+
+    const masters = getMasterSkuList();
+
+    // 1. Cek kecocokan persis dengan Master SKU Utama (misal "HL50", "HL100", "XYZN", "JLP-1" -> tidak cocok persis)
+    if (masters.includes(clean)) {
+        return { sku: clean, qty: multiplierQty };
+    }
+
+    // 2. Cek apakah diawali Master SKU Utama + angka qty di belakangnya (misal "HL503" -> "HL50" + "3", "XYZN2" -> "XYZN" + "2")
+    for (const master of masters) {
+        if (clean.startsWith(master)) {
+            const remainder = clean.slice(master.length);
+            if (/^\d+$/.test(remainder)) {
+                const embeddedQty = parseInt(remainder, 10) || 1;
+                return { sku: master, qty: embeddedQty * multiplierQty };
+            }
+        }
+    }
+
+    return null;
 }
 
 function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
     const cleanCode = normalizePdfHomoglyphs(String(rawSku || '').trim().toUpperCase());
     const multiplierQty = parseInt(qtyVal, 10) || 1;
 
+    // 1. Cek di Kamus Paket Supabase terlebih dahulu (misal "HL50(2+1)" atau "XYZN-XYZN")
     if (dict && dict[cleanCode] && Array.isArray(dict[cleanCode].mapped_items)) {
-        const items = dict[cleanCode].mapped_items.map(it => ({
-            sku: String(it.sku || '').trim().toUpperCase(),
-            qty: (parseInt(it.qty, 10) || 1) * multiplierQty
-        }));
+        const merged = {};
+        dict[cleanCode].mapped_items.forEach(it => {
+            const normSku = normalizeMasterSkuCode(it.sku);
+            const q = (parseInt(it.qty, 10) || 1) * multiplierQty;
+            merged[normSku] = (merged[normSku] || 0) + q;
+        });
+        const items = Object.keys(merged).map(sku => ({ sku, qty: merged[sku] }));
         return { resolved: true, items };
     }
 
-    if (typeof resolveSkuWithDictionary === 'function') {
-        return resolveSkuWithDictionary(cleanCode, multiplierQty, dict);
+    // 2. Cek langsung sebagai Master SKU Utama atau Master SKU + Angka Qty (misal "HL50", "HL503", "XYZB")
+    const directMaster = parseSingleTokenAgainstMaster(cleanCode, multiplierQty);
+    if (directMaster) {
+        return { resolved: true, items: [directMaster] };
     }
 
-    if (/^[A-Z]+$/.test(cleanCode)) {
-        return { resolved: true, items: [{ sku: cleanCode, qty: multiplierQty }] };
+    // 3. Jika berbentuk gabungan tanda "+" atau "-" yang semua komponennya adalah Master SKU Utama (misal "XYZN-XYZN" atau "XYZB-XYZB" atau "HL50 + JLP")
+    if (/^[A-Z0-9]+(?:\s*[+-]\s*[A-Z0-9]+)+$/.test(cleanCode)) {
+        const parts = cleanCode.split(/\s*[+-]\s*/).filter(Boolean);
+        const merged = {};
+        let allValid = true;
+        for (const p of parts) {
+            const parsedPart = parseSingleTokenAgainstMaster(p, multiplierQty);
+            if (!parsedPart) {
+                allValid = false;
+                break;
+            }
+            merged[parsedPart.sku] = (merged[parsedPart.sku] || 0) + parsedPart.qty;
+        }
+        if (allValid && Object.keys(merged).length > 0) {
+            return {
+                resolved: true,
+                items: Object.keys(merged).map(sku => ({ sku, qty: merged[sku] }))
+            };
+        }
     }
 
-    const simpleAlphaNum = cleanCode.match(/^([A-Z]+)(\d+)$/);
-    if (simpleAlphaNum) {
-        return {
-            resolved: true,
-            items: [{ sku: simpleAlphaNum[1], qty: (parseInt(simpleAlphaNum[2], 10) || 1) * multiplierQty }]
-        };
-    }
-
+    // 4. Jika belum dikenali (misal "HL50(2+1)" atau "JLP-1" yang belum ada di kamus) -> minta didaftarkan
     return { resolved: false, unknownCode: cleanCode };
 }
 
@@ -174,16 +318,32 @@ async function processPasteInput(sourceType) {
         }
 
         resolved.items.forEach(it => {
-            groupedByPacket[key].itemMap[it.sku] = (groupedByPacket[key].itemMap[it.sku] || 0) + it.qty;
+            const normSku = normalizeMasterSkuCode(it.sku);
+            groupedByPacket[key].itemMap[normSku] = (groupedByPacket[key].itemMap[normSku] || 0) + it.qty;
         });
     });
 
     if (unknownCodes.size > 0) {
+        const listStr = Array.from(unknownCodes).join(', ');
         pendingUnresolvedRows = { sourceType, defaultCv, rawText };
-        document.getElementById('unknownSkuList').textContent = Array.from(unknownCodes).join(', ');
-        document.getElementById('unknownSkuBanner').classList.remove('hidden');
+        const listEl = document.getElementById('unknownSkuList');
+        const bannerEl = document.getElementById('unknownSkuBanner');
+        if (listEl) listEl.textContent = listStr;
+        if (bannerEl) bannerEl.classList.remove('hidden');
+
+        // Jika semua baris tertahan karena kode SKU belum dikenal, langsung beri tahu user dan buka tab Kamus SKU
+        if (Object.keys(groupedByPacket).length === 0) {
+            const goRegister = confirm(`Ditemukan kode SKU baru yang belum terdaftar di Kamus SKU:\n\n[ ${listStr} ]\n\nKlik OK untuk mendaftarkan kode SKU tersebut sekarang (data Anda akan otomatis diproses setelah disimpan).`);
+            if (goRegister) {
+                openQuickSkuRegister();
+            }
+            return;
+        } else {
+            alert(`Perhatian: Sebagian baris memiliki kode SKU baru yang belum terdaftar:\n[ ${listStr} ]\n\nBaris yang sudah dikenal akan disimpan sekarang, sedangkan kode baru tersebut bisa Anda daftarkan di tab Kamus SKU.`);
+        }
     } else {
-        document.getElementById('unknownSkuBanner').classList.add('hidden');
+        const bannerEl = document.getElementById('unknownSkuBanner');
+        if (bannerEl) bannerEl.classList.add('hidden');
     }
 
     const packetKeys = Object.keys(groupedByPacket);
@@ -299,7 +459,9 @@ async function processPasteInput(sourceType) {
         }
     }
 
-    textEl.value = '';
+    if (unknownCodes.size === 0) {
+        textEl.value = '';
+    }
     await reloadDashboard();
     switchTab('tabMonitor');
     alert(`Selesai memproses ${sourceType}:\n• ${countInserted} Resi Unik ditambahkan\n• ${countSkipped} Identik dilewati\n• ${countRevised} Revisi\n• ${countLockedSkipped} Terkunci (🔒)`);
@@ -322,10 +484,36 @@ async function loadSkuMappings() {
     skuMappingsDict = {};
     (data || []).forEach(m => { skuMappingsDict[m.raw_code] = m; });
     renderSkuMappingTable();
+    injectMasterSkuManagerUi();
+}
+
+// Menyisipkan panel Daftar SKU Utama + Tombol "+ Tambah SKU Utama" otomatis di tab Kamus SKU
+function injectMasterSkuManagerUi() {
+    const tabSku = document.getElementById('tabSku');
+    if (!tabSku || document.getElementById('masterSkuPanel')) return;
+
+    const panel = document.createElement('div');
+    panel.id = 'masterSkuPanel';
+    panel.className = 'mb-4 p-4 rounded-xl bg-slate-900/80 border border-slate-700';
+    panel.innerHTML = `
+        <div class="flex items-center justify-between mb-2">
+            <div>
+                <h4 class="text-xs font-bold text-amber-300 uppercase tracking-wider">Daftar SKU Utama Aktif (Auto XYZB → XYZN)</h4>
+                <p class="text-[11px] text-slate-400">Kode di bawah ini diakui sebagai nama SKU utama (misal: HL50 + Qty 3 = HL503, bukan HL150).</p>
+            </div>
+            <button type="button" onclick="addNewMasterSkuPrompt()" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold">
+                + Tambah SKU Utama
+            </button>
+        </div>
+        <div id="masterSkuListContainer" class="flex flex-wrap gap-1.5 mt-2"></div>
+    `;
+    tabSku.insertBefore(panel, tabSku.firstChild);
+    renderMasterSkuBadges();
 }
 
 function renderSkuMappingTable() {
     const tbody = document.getElementById('skuMappingTableBody');
+    if (!tbody) return;
     const keys = Object.keys(skuMappingsDict);
     if (keys.length === 0) {
         tbody.innerHTML = `<tr><td colspan="3" class="p-4 text-center text-slate-500">Belum ada kamus kode SKU khusus.</td></tr>`;
@@ -344,16 +532,19 @@ function renderSkuMappingTable() {
 }
 
 function openQuickSkuRegister() {
-    const firstUnknown = document.getElementById('unknownSkuList').textContent.split(',')[0].trim();
-    document.getElementById('mapRawCode').value = firstUnknown;
+    const listEl = document.getElementById('unknownSkuList');
+    const firstUnknown = listEl ? listEl.textContent.split(',')[0].trim() : '';
+    const mapInput = document.getElementById('mapRawCode');
+    if (mapInput) mapInput.value = firstUnknown;
     switchTab('tabSku');
+    injectMasterSkuManagerUi();
 }
 
 function addMappingItemRow() {
     const div = document.createElement('div');
     div.className = 'flex gap-2 map-item-row';
     div.innerHTML = `
-        <input type="text" placeholder="SKU Fisik Huruf" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
+        <input type="text" placeholder="SKU Utama (misal: HL50 / XYZN / JLP)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
         <input type="number" value="1" min="1" class="map-qty w-24 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
     `;
     document.getElementById('mapItemsContainer').appendChild(div);
@@ -363,32 +554,44 @@ async function saveSkuMapping() {
     const rawCode = normalizePdfHomoglyphs(document.getElementById('mapRawCode').value.trim().toUpperCase());
     if (!rawCode) return alert('Kode inputan wajib diisi!');
 
-    const items = [];
+    const mergedItems = {};
+    let invalidTokens = [];
+
     document.querySelectorAll('#mapItemsContainer .map-item-row').forEach(row => {
         const rawSkuVal = row.querySelector('.map-sku').value.trim().toUpperCase();
         const qty = parseInt(row.querySelector('.map-qty').value, 10) || 1;
-        const comboMatch = rawSkuVal.match(/^([A-Z]+)(\d+)$/);
-        if (comboMatch) {
-            items.push({ sku: comboMatch[1], qty: (parseInt(comboMatch[2], 10) || 1) * qty });
-        } else if (/^[A-Z]+$/.test(rawSkuVal)) {
-            items.push({ sku: rawSkuVal, qty });
+        if (!rawSkuVal) return;
+
+        // Cocokkan terhadap Daftar Master SKU Utama (bukan regex huruf buta yang merusak HL50!)
+        const parsedMaster = parseSingleTokenAgainstMaster(rawSkuVal, qty);
+        if (parsedMaster) {
+            mergedItems[parsedMaster.sku] = (mergedItems[parsedMaster.sku] || 0) + parsedMaster.qty;
+        } else {
+            invalidTokens.push(rawSkuVal);
         }
     });
 
-    if (items.length === 0) return alert('Isi minimal satu SKU fisik huruf!');
+    if (invalidTokens.length > 0) {
+        return alert(`SKU "${invalidTokens.join(', ')}" belum terdaftar sebagai SKU Utama!\n\nKlik tombol "+ Tambah SKU Utama" di bagian atas tab Kamus SKU terlebih dahulu jika ini adalah produk utama baru.`);
+    }
+
+    const items = Object.keys(mergedItems).map(sku => ({ sku, qty: mergedItems[sku] }));
+    if (items.length === 0) return alert('Isi minimal satu SKU Utama!');
 
     const previewLabel = buildConvertedSkuLabel(items);
-    await db.from('sku_mappings').upsert({
+    const { error } = await db.from('sku_mappings').upsert({
         raw_code: rawCode,
         mapped_items: items,
         preview_label: previewLabel,
         updated_at: new Date().toISOString()
     });
 
+    if (error) return alert('Gagal menyimpan ke kamus SKU:\n' + error.message);
+
     document.getElementById('mapRawCode').value = '';
     document.getElementById('mapItemsContainer').innerHTML = `
         <div class="flex gap-2 map-item-row">
-            <input type="text" placeholder="SKU Fisik Huruf (misal: XYZN / HL10)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
+            <input type="text" placeholder="SKU Utama (misal: HL50 / XYZN / JLP)" class="map-sku flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono uppercase">
             <input type="number" value="1" min="1" class="map-qty w-24 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs">
         </div>
     `;
