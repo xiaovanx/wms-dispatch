@@ -1,7 +1,7 @@
 // =====================================================================
 // admin-input-sku.js
-// Master SKU Utama Dinamis, Alias Otomatis, Parser Spreadsheet/TSV,
-// Inputan Ana, Kilat, Simpan PDF, dan Kamus SKU Paket
+// Master SKU Utama (Sync Supabase), Smart Formula Parser (2+1 / -1),
+// Atomic Packet Validation, dan Kamus SKU
 // =====================================================================
 
 const DEFAULT_MASTER_SKUS = [
@@ -17,14 +17,17 @@ const SKU_ALIASES = {
     'XYZB': 'XYZN'
 };
 
+const MASTER_SKU_PREFIX = '__MASTER_SKU__:';
+let syncedCustomMasterSkus = [];
+
 function getMasterSkuList() {
-    let customList = [];
+    let localCustom = [];
     try {
-        customList = JSON.parse(localStorage.getItem('nashir_custom_master_skus') || '[]');
+        localCustom = JSON.parse(localStorage.getItem('nashir_custom_master_skus') || '[]');
     } catch (e) {
-        customList = [];
+        localCustom = [];
     }
-    const merged = Array.from(new Set([...DEFAULT_MASTER_SKUS, ...customList]))
+    const merged = Array.from(new Set([...DEFAULT_MASTER_SKUS, ...localCustom, ...syncedCustomMasterSkus]))
         .map(s => String(s).trim().toUpperCase())
         .filter(Boolean);
 
@@ -38,53 +41,43 @@ function normalizeMasterSkuCode(rawCode) {
     return clean;
 }
 
-function addNewMasterSkuPrompt() {
+async function addNewMasterSkuPrompt() {
     const input = prompt('Masukkan Kode SKU Utama Baru (contoh: HL250 atau NEW1):');
     if (!input) return;
     const clean = normalizeMasterSkuCode(input).replace(/[^A-Z0-9]/g, '');
     if (!clean) return alert('Kode SKU tidak valid!');
 
-    let customList = [];
-    try {
-        customList = JSON.parse(localStorage.getItem('nashir_custom_master_skus') || '[]');
-    } catch (e) {
-        customList = [];
+    if (!syncedCustomMasterSkus.includes(clean) && !DEFAULT_MASTER_SKUS.includes(clean)) {
+        syncedCustomMasterSkus.push(clean);
     }
+    localStorage.setItem('nashir_custom_master_skus', JSON.stringify(syncedCustomMasterSkus));
 
-    if (!customList.includes(clean) && !DEFAULT_MASTER_SKUS.includes(clean)) {
-        customList.push(clean);
-        localStorage.setItem('nashir_custom_master_skus', JSON.stringify(customList));
-    }
+    // Simpan ke Supabase agar otomatis sinkron di semua perangkat (HP/Laptop)
+    await db.from('sku_mappings').upsert({
+        raw_code: `${MASTER_SKU_PREFIX}${clean}`,
+        mapped_items: [{ sku: clean, qty: 1 }],
+        preview_label: `${clean} (MASTER)`,
+        updated_at: new Date().toISOString()
+    });
 
     renderMasterSkuBadges();
-    alert(`SKU Utama "${clean}" berhasil ditambahkan! Sekarang "${clean}" dengan Qty 3 otomatis dihitung menjadi "${clean}3".`);
+    alert(`SKU Utama "${clean}" berhasil disimpan & disinkronkan ke cloud! Sekarang "${clean}" dengan Qty 3 otomatis menjadi "${clean}3".`);
 }
 
-function removeCustomMasterSku(code) {
+async function removeCustomMasterSku(code) {
     if (!confirm(`Hapus SKU Utama kustom "${code}"?`)) return;
-    let customList = [];
-    try {
-        customList = JSON.parse(localStorage.getItem('nashir_custom_master_skus') || '[]');
-    } catch (e) {
-        customList = [];
-    }
-    customList = customList.filter(c => c !== code);
-    localStorage.setItem('nashir_custom_master_skus', JSON.stringify(customList));
+    syncedCustomMasterSkus = syncedCustomMasterSkus.filter(c => c !== code);
+    localStorage.setItem('nashir_custom_master_skus', JSON.stringify(syncedCustomMasterSkus));
+    await db.from('sku_mappings').delete().eq('raw_code', `${MASTER_SKU_PREFIX}${code}`);
     renderMasterSkuBadges();
 }
 
 function renderMasterSkuBadges() {
     const container = document.getElementById('masterSkuListContainer');
     if (!container) return;
-    let customList = [];
-    try {
-        customList = JSON.parse(localStorage.getItem('nashir_custom_master_skus') || '[]');
-    } catch (e) {
-        customList = [];
-    }
     const allMasters = getMasterSkuList().slice().sort((a, b) => a.localeCompare(b));
     container.innerHTML = allMasters.map(sku => {
-        const isCustom = customList.includes(sku);
+        const isCustom = !DEFAULT_MASTER_SKUS.includes(sku);
         return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono ${isCustom ? 'bg-amber-900/50 text-amber-300 border border-amber-700' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
             ${sku}
             ${isCustom ? `<button type="button" onclick="removeCustomMasterSku('${sku}')" class="text-rose-400 hover:text-rose-300 ml-1">×</button>` : ''}
@@ -180,6 +173,7 @@ function buildCanonicalKey(itemsArr) {
         .join('|');
 }
 
+// Memecah 1 token SKU terhadap Master SKU Utama + Smart Formula (misal HL50(2+1) -> HL50 qty 3, JLP-1 -> JLP qty 1)
 function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
     let clean = normalizePdfHomoglyphs(String(tokenStr || '').trim().toUpperCase());
     if (!clean) return null;
@@ -193,12 +187,28 @@ function parseSingleTokenAgainstMaster(tokenStr, multiplierQty) {
 
     const masters = getMasterSkuList();
 
-    // 1. Kecocokan persis dengan Master SKU Utama (misal "HL50", "HL100", "XYZN", "JLP")
+    // 1. Cocok persis dengan Master SKU Utama (misal "HL50", "HL100", "XYZN", "JLP")
     if (masters.includes(clean)) {
         return { sku: clean, qty: multiplierQty };
     }
 
-    // 2. Awalan Master SKU Utama diikuti angka qty (misal "HL503" -> "HL50" + "3", "XYZN2" -> "XYZN" + "2")
+    // 2. Pola Promo Kurung: [MASTER](A+B) atau [MASTER](A+B+C), misal HL50(2+1) -> HL50 qty 3, HL10(3+1) -> HL10 qty 4
+    const promoParenMatch = clean.match(/^([A-Z0-9]+)\((\d+(?:\+\d+)+)\)$/);
+    if (promoParenMatch && masters.includes(promoParenMatch[1])) {
+        const sumQty = promoParenMatch[2].split('+').reduce((acc, n) => acc + (parseInt(n, 10) || 0), 0);
+        if (sumQty > 0) {
+            return { sku: promoParenMatch[1], qty: sumQty * multiplierQty };
+        }
+    }
+
+    // 3. Pola Strip Angka: [MASTER]-[ANGKA], misal JLP-1 -> JLP qty 1, XYZ-2 -> XYZ qty 2
+    const dashQtyMatch = clean.match(/^([A-Z0-9]+)-(\d+)$/);
+    if (dashQtyMatch && masters.includes(dashQtyMatch[1])) {
+        const q = parseInt(dashQtyMatch[2], 10) || 1;
+        return { sku: dashQtyMatch[1], qty: q * multiplierQty };
+    }
+
+    // 4. Awalan Master SKU Utama diikuti angka langsung di belakangnya, misal HL503 -> HL50 qty 3
     for (const master of masters) {
         if (clean.startsWith(master)) {
             const remainder = clean.slice(master.length);
@@ -216,6 +226,7 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
     const cleanCode = normalizePdfHomoglyphs(String(rawSku || '').trim().toUpperCase());
     const multiplierQty = parseInt(qtyVal, 10) || 1;
 
+    // Prioritas 1: Kamus Paket kustom di Supabase (jika memang didaftarkan khusus)
     if (dict && dict[cleanCode] && Array.isArray(dict[cleanCode].mapped_items)) {
         const merged = {};
         dict[cleanCode].mapped_items.forEach(it => {
@@ -227,12 +238,14 @@ function resolveSkuWithDictionarySmart(rawSku, qtyVal, dict) {
         return { resolved: true, items };
     }
 
+    // Prioritas 2: Master SKU Utama + Smart Formula ((2+1), -1, dll.)
     const directMaster = parseSingleTokenAgainstMaster(cleanCode, multiplierQty);
     if (directMaster) {
         return { resolved: true, items: [directMaster] };
     }
 
-    if (/^[A-Z0-9]+(?:\s*[+-]\s*[A-Z0-9]+)+$/.test(cleanCode)) {
+    // Prioritas 3: Gabungan paket dipisah '+' atau '-', misal "XYZN-XYZN", "XYZB-XYZB", "HL50(2+1) + JLP-1"
+    if (/^[A-Z0-9()]+(?:\s*[+-]\s*[A-Z0-9()]+)+$/.test(cleanCode)) {
         const parts = cleanCode.split(/\s*[+-]\s*/).filter(Boolean);
         const merged = {};
         let allValid = true;
@@ -278,19 +291,16 @@ async function processPasteInput(sourceType) {
         return alert('Tidak ditemukan baris data di bawah header.');
     }
 
-    const groupedByPacket = {};
+    // ATOMIC PACKET VALIDATION:
+    // Kumpulkan dulu semua baris per Resi agar jika 1 resi punya 2 item & 1 belum dikenal,
+    // seluruh resi ditahan utuh (tidak pernah tersimpan setengah paket!)
+    const rawGrouped = {};
     const unknownCodes = new Set();
 
     rawRecords.forEach(rec => {
-        const resolved = resolveSkuWithDictionarySmart(rec.raw_sku, rec.qty, skuMappingsDict);
-        if (!resolved.resolved) {
-            unknownCodes.add(resolved.unknownCode);
-            return;
-        }
-
         const key = rec.packet_key;
-        if (!groupedByPacket[key]) {
-            groupedByPacket[key] = {
+        if (!rawGrouped[key]) {
+            rawGrouped[key] = {
                 awb: rec.awb,
                 orderNumbers: new Set(),
                 ekspedisi: rec.ekspedisi,
@@ -298,19 +308,34 @@ async function processPasteInput(sourceType) {
                 cv_pt: rec.cv_pt,
                 destination_city: rec.destination_city,
                 source: sourceType,
-                itemMap: {}
+                itemMap: {},
+                hasUnknown: false
             };
         }
 
-        if (rec.order_number) groupedByPacket[key].orderNumbers.add(rec.order_number);
-        if (!groupedByPacket[key].destination_city && rec.destination_city) {
-            groupedByPacket[key].destination_city = rec.destination_city;
+        if (rec.order_number) rawGrouped[key].orderNumbers.add(rec.order_number);
+        if (!rawGrouped[key].destination_city && rec.destination_city) {
+            rawGrouped[key].destination_city = rec.destination_city;
+        }
+
+        const resolved = resolveSkuWithDictionarySmart(rec.raw_sku, rec.qty, skuMappingsDict);
+        if (!resolved.resolved) {
+            unknownCodes.add(resolved.unknownCode);
+            rawGrouped[key].hasUnknown = true;
+            return;
         }
 
         resolved.items.forEach(it => {
             const normSku = normalizeMasterSkuCode(it.sku);
-            groupedByPacket[key].itemMap[normSku] = (groupedByPacket[key].itemMap[normSku] || 0) + it.qty;
+            rawGrouped[key].itemMap[normSku] = (rawGrouped[key].itemMap[normSku] || 0) + it.qty;
         });
+    });
+
+    const groupedByPacket = {};
+    Object.keys(rawGrouped).forEach(k => {
+        if (!rawGrouped[k].hasUnknown) {
+            groupedByPacket[k] = rawGrouped[k];
+        }
     });
 
     if (unknownCodes.size > 0) {
@@ -322,11 +347,11 @@ async function processPasteInput(sourceType) {
         if (bannerEl) bannerEl.classList.remove('hidden');
 
         if (Object.keys(groupedByPacket).length === 0) {
-            const goRegister = confirm(`Ditemukan kode SKU baru yang belum terdaftar di Kamus SKU:\n\n[ ${listStr} ]\n\nKlik OK untuk mendaftarkan kode SKU tersebut sekarang.`);
+            const goRegister = confirm(`Ditemukan kode SKU baru yang belum terdaftar:\n\n[ ${listStr} ]\n\nKlik OK untuk mendaftarkan kode SKU tersebut sekarang.`);
             if (goRegister) openQuickSkuRegister();
             return;
         } else {
-            alert(`Sebagian baris memiliki kode SKU baru yang belum terdaftar:\n[ ${listStr} ]\n\nBaris yang sudah dikenal akan disimpan sekarang.`);
+            alert(`Sebagian resi ditahan utuh karena memiliki kode SKU baru yang belum terdaftar:\n[ ${listStr} ]\n\nResi yang semua SKU-nya sudah dikenal akan disimpan sekarang.`);
         }
     } else {
         const bannerEl = document.getElementById('unknownSkuBanner');
@@ -448,6 +473,8 @@ async function processPasteInput(sourceType) {
 
     if (unknownCodes.size === 0) {
         textEl.value = '';
+        const sumEl = document.getElementById('pdfExtractionSummary');
+        if (sumEl && sourceType === 'INSTAN_PDF') sumEl.textContent = 'Pilih satu atau beberapa file PDF label';
     }
     await reloadDashboard();
     switchTab('tabMonitor');
@@ -469,7 +496,22 @@ function handleExcelUpload(event, targetTextareaId) {
 async function loadSkuMappings() {
     const { data } = await db.from('sku_mappings').select('*').order('raw_code', { ascending: true });
     skuMappingsDict = {};
-    (data || []).forEach(m => { skuMappingsDict[m.raw_code] = m; });
+    const cloudCustomMasters = [];
+
+    (data || []).forEach(m => {
+        if (m.raw_code && m.raw_code.startsWith(MASTER_SKU_PREFIX)) {
+            const masterName = m.raw_code.slice(MASTER_SKU_PREFIX.length).trim().toUpperCase();
+            if (masterName && !DEFAULT_MASTER_SKUS.includes(masterName)) {
+                cloudCustomMasters.push(masterName);
+            }
+        } else {
+            skuMappingsDict[m.raw_code] = m;
+        }
+    });
+
+    syncedCustomMasterSkus = Array.from(new Set(cloudCustomMasters));
+    localStorage.setItem('nashir_custom_master_skus', JSON.stringify(syncedCustomMasterSkus));
+
     renderSkuMappingTable();
     renderMasterSkuBadges();
 }
@@ -479,7 +521,7 @@ function renderSkuMappingTable() {
     if (!tbody) return;
     const keys = Object.keys(skuMappingsDict);
     if (keys.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="3" class="p-4 text-center text-slate-500">Belum ada kamus kode SKU khusus.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="3" class="p-4 text-center text-slate-500">Belum ada kamus kode paket khusus.</td></tr>`;
         return;
     }
     tbody.innerHTML = keys.map(k => {
@@ -576,7 +618,6 @@ async function deleteSkuMapping(rawCode) {
     await loadSkuMappings();
 }
 
-// Render daftar SKU Utama langsung saat halaman dimuat
 document.addEventListener('DOMContentLoaded', () => {
     renderMasterSkuBadges();
 });
